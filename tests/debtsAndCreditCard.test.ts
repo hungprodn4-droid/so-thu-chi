@@ -1,0 +1,161 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../server/app.ts';
+import { createDatabase, setDbForTesting } from '../server/db/schema.ts';
+import { parseBankNotification } from '../server/engine/bankParser.ts';
+import { parseVietnameseExpenseText } from '../server/engine/vietnameseNlp.ts';
+
+describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () => {
+  beforeEach(() => {
+    const db = createDatabase(':memory:');
+    setDbForTesting(db);
+  });
+
+  it('parses Vietnamese Credit Card SMS notifications and quick NLP credit card phrases', () => {
+    const sms = parseBankNotification({
+      text: 'The tin dung Visa *8899 chi tieu 450,000 VND tai SHOPEE VN',
+      userId: 'u1',
+    });
+    expect(sms).not.toBeNull();
+    expect(sms?.institutionId).toBe('credit_card');
+    expect(sms?.direction).toBe('EXPENSE');
+    expect(sms?.amountVnd).toBe(450000);
+    expect(sms?.accountHint).toBe('8899');
+
+    const nlp = parseVietnameseExpenseText('mua tai nghe 350k thẻ tín dụng');
+    expect(nlp).not.toBeNull();
+    expect(nlp?.institutionId).toBe('credit_card');
+    expect(nlp?.amountVnd).toBe(350000);
+  });
+
+  it('tracks credit card spend into debt and pays statement with ZERO double-counting', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'cc@friends.vn',
+      password: 'password123',
+      displayName: 'Thẻ Tín Dụng User',
+      withSampleData: false,
+    });
+    expect(reg.status).toBe(201);
+    const token = reg.body.token as string;
+    const webhookKey = reg.body.user.webhookKey as string;
+
+    // 1. Swipe credit card 450,000đ at Shopee via Webhook SMS
+    const swipe = await request(app)
+      .post('/api/webhooks/ingest')
+      .set('X-Webhook-Key', webhookKey)
+      .send({
+        text: 'The tin dung Visa *8899 chi tieu 450,000 VND tai SHOPEE VN',
+      });
+    expect(swipe.status).toBe(201);
+
+    const dashAfterSwipe = await request(app)
+      .get('/api/finance/dashboard')
+      .set('Authorization', `Bearer ${token}`);
+    expect(dashAfterSwipe.body.summary.spentMonthNetVnd).toBe(450000);
+    expect(dashAfterSwipe.body.summary.creditCardDebtVnd).toBe(450000);
+
+    // 2. Pay off the 450,000đ credit card statement from Bank
+    const payStmt = await request(app)
+      .post('/api/finance/debts/pay-credit-card')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ amountVnd: 450000 });
+    expect(payStmt.status).toBe(200);
+    expect(payStmt.body.remainingCreditDebtVnd).toBe(0);
+
+    // 3. Verify monthly net spending is STILL strictly 450,000đ (NEVER 900,000đ!) and credit card debt is 0đ
+    const dashAfterPay = await request(app)
+      .get('/api/finance/dashboard')
+      .set('Authorization', `Bearer ${token}`);
+    expect(dashAfterPay.body.summary.spentMonthNetVnd).toBe(450000);
+    expect(dashAfterPay.body.summary.creditCardDebtVnd).toBe(0);
+  });
+
+  it('reserves monthly 0% installment in Safe-to-Spend and tracks LEND / BORROW partial repayments cleanly', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'debt@friends.vn',
+      password: 'password123',
+      displayName: 'Debt User',
+      withSampleData: false,
+    });
+    const token = reg.body.token as string;
+    const wsId = reg.body.user.workspaces[0].id as string;
+
+    const dashBefore = await request(app)
+      .get('/api/finance/dashboard')
+      .set('Authorization', `Bearer ${token}`);
+    const poolBefore = dashBefore.body.summary.discretionaryPoolVnd as number;
+
+    // 1. Add 0% Installment: 12,000,000đ over 12 months (1,000,000đ/month)
+    const addInst = await request(app)
+      .post('/api/finance/debts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        kind: 'INSTALLMENT',
+        personOrTitle: 'Trả góp iPad 0%',
+        totalAmountVnd: 12000000,
+        totalMonths: 12,
+        paidMonths: 0,
+      });
+    expect(addInst.status).toBe(201);
+    const instId = addInst.body.debt.id as string;
+
+    // 2. Add LEND (1,500,000đ) and BORROW (2,000,000đ)
+    const addLend = await request(app)
+      .post('/api/finance/debts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        kind: 'LEND',
+        personOrTitle: 'Minh Khang',
+        totalAmountVnd: 1500000,
+      });
+    const lendId = addLend.body.debt.id as string;
+
+    await request(app)
+      .post('/api/finance/debts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        kind: 'BORROW',
+        personOrTitle: 'Anh Hai',
+        totalAmountVnd: 2000000,
+      });
+
+    // Safe-to-Spend discretionary pool automatically drops by 1,000,000đ/month for the installment!
+    const dashAfterAdd = await request(app)
+      .get('/api/finance/dashboard')
+      .set('Authorization', `Bearer ${token}`);
+    expect(dashAfterAdd.body.summary.installmentMonthlyVnd).toBe(1000000);
+    expect(dashAfterAdd.body.summary.discretionaryPoolVnd).toBe(poolBefore - 1000000);
+    expect(dashAfterAdd.body.summary.totalDebtReceivableVnd).toBe(1500000);
+    expect(dashAfterAdd.body.summary.totalDebtPayableVnd).toBe(14000000);
+
+    // 3. Pay 1 installment period (1,000,000đ) and collect 500,000đ partial from Minh Khang
+    const payInst = await request(app)
+      .post(`/api/finance/debts/${instId}/pay`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+    expect(payInst.status).toBe(200);
+    expect(payInst.body.debt.paid_months).toBe(1);
+    expect(payInst.body.debt.remaining_amount_vnd).toBe(11000000);
+
+    const collectLend = await request(app)
+      .post(`/api/finance/debts/${lendId}/pay`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ amountVnd: 500000 });
+    expect(collectLend.status).toBe(200);
+    expect(collectLend.body.debt.remaining_amount_vnd).toBe(1000000);
+
+    // Neither debt repayment nor loan collection inflates daily Expense/Income!
+    const dashFinal = await request(app)
+      .get('/api/finance/dashboard')
+      .set('Authorization', `Bearer ${token}`);
+    expect(dashFinal.body.summary.spentMonthNetVnd).toBe(0);
+    expect(dashFinal.body.summary.extraIncomeMonthVnd).toBe(0);
+    expect(dashFinal.body.summary.totalDebtReceivableVnd).toBe(1000000);
+    expect(dashFinal.body.summary.totalDebtPayableVnd).toBe(13000000);
+  });
+});

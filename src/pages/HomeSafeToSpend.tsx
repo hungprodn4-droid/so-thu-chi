@@ -1,0 +1,917 @@
+import React, { useEffect, useState } from 'react';
+import { Mic, MicOff } from 'lucide-react';
+import {
+  apiFetch,
+  enqueueOfflineQuickAdd,
+  formatShortDateTime,
+  formatVnd,
+  getStoredToken,
+} from '../lib/api.ts';
+import type {
+  Account,
+  Category,
+  SafeToSpendSummary,
+  TransactionItem,
+  Workspace,
+} from '../types.ts';
+
+interface HomeSafeToSpendProps {
+  summary: SafeToSpendSummary;
+  workspaces: Workspace[];
+  accounts: Account[];
+  categories: Category[];
+  recentTransactions: TransactionItem[];
+  initialSharedText?: string;
+  onSelectWorkspace: (wsId: string) => Promise<void>;
+  onRefresh: () => Promise<void>;
+  onOpenSwipeReview: () => void;
+  onOpenDebts: () => void;
+  onOpenLedger: () => void;
+  onOpenBudget: () => void;
+  onOpenConnect: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const CAT_EMOJI: Record<string, string> = {
+  food: '🍜',
+  coffee: '☕',
+  transport: '⛽',
+  housing: '🏠',
+  groceries: '🛒',
+  shopping: '🛍️',
+  health: '💊',
+  subscriptions: '📺',
+  social: '🎁',
+  petty_cash: '🪙',
+  other_expense: '🧾',
+  salary: '💰',
+  side_income: '📈',
+  biz_ops: '📦',
+  biz_ads: '📣',
+  biz_revenue: '💵',
+  custodial_out: '📤',
+  custodial_in: '📥',
+};
+
+export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
+  summary,
+  workspaces,
+  accounts,
+  categories,
+  recentTransactions,
+  initialSharedText,
+  onSelectWorkspace,
+  onRefresh,
+  onOpenSwipeReview,
+  onOpenDebts,
+  onOpenLedger,
+  onOpenBudget,
+  onOpenConnect,
+  onNotify,
+}) => {
+  const [quickText, setQuickText] = useState(initialSharedText ?? '');
+  const [submitting, setSubmitting] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [txFilter, setTxFilter] = useState<'ALL' | 'EXPENSE' | 'INCOME' | 'REIMB' | 'TRANSFER'>('ALL');
+
+  // Clean Shopee Bottom Sheets (Zero clutter on Home screen!)
+  const [activeSheet, setActiveSheet] = useState<
+    null | 'EASY_ADD' | 'FORMULA' | 'WALLETS' | 'CASH_RECONCILE' | 'WORKSPACES'
+  >(null);
+
+  // Easy Add Sheet state
+  const [manualDir, setManualDir] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
+  const [manualAmount, setManualAmount] = useState('');
+  const [manualNote, setManualNote] = useState('');
+  const [manualCatSlug, setManualCatSlug] = useState('food');
+  const [manualAccId, setManualAccId] = useState('');
+  const [manualReimb, setManualReimb] = useState(false);
+
+  // Cash Reconcile state
+  const wsAccounts = accounts.filter((a) => a.workspace_id === summary.workspaceId);
+  const cashAccount = wsAccounts.find((a) => a.kind === 'CASH');
+  const [actualCashStr, setActualCashStr] = useState('');
+
+  useEffect(() => {
+    if (initialSharedText) setQuickText(initialSharedText);
+  }, [initialSharedText]);
+
+  useEffect(() => {
+    if (cashAccount) setActualCashStr(String(cashAccount.balance_vnd));
+  }, [cashAccount?.id, cashAccount?.balance_vnd]);
+
+  const isPersonal = summary.workspaceType === 'PERSONAL';
+  const isOverToday = summary.remainingTodayVnd < 0;
+
+  const handleQuickSubmit = async (e?: React.FormEvent, overrideText?: string) => {
+    if (e) e.preventDefault();
+    const textToSend = (overrideText ?? quickText).trim();
+    if (!textToSend) return;
+
+    if (!navigator.onLine) {
+      enqueueOfflineQuickAdd({
+        text: textToSend,
+        workspaceId: summary.workspaceId,
+        occurredAt: new Date().toISOString(),
+      });
+      setQuickText('');
+      onNotify(`Đang ngoại tuyến: đã lưu tạm "${textToSend}".`);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{
+        pairedAsTransfer: boolean;
+        transaction: TransactionItem;
+      }>('/api/finance/quick-add', {
+        method: 'POST',
+        body: JSON.stringify({
+          text: textToSend,
+          workspaceId: summary.workspaceId,
+        }),
+      });
+      setQuickText('');
+      await onRefresh();
+
+      if (res.pairedAsTransfer) {
+        onNotify(`Đã khớp Chuyển ví ${formatVnd(res.transaction.amount_vnd)} (0đ chi)!`);
+      } else {
+        onNotify(
+          `Đã ghi ${res.transaction.type === 'EXPENSE' ? '-' : '+'}${formatVnd(
+            res.transaction.amount_vnd
+          )} (${res.transaction.category_name ?? 'Mặc định'})`
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể ghi giao dịch.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleEasyAddSave = async () => {
+    const amt = Number.parseInt(manualAmount.replace(/[^\d]/g, ''), 10);
+    if (!amt || amt <= 0) {
+      onNotify('Vui lòng nhập số tiền!');
+      return;
+    }
+    const wsCats = categories.filter(
+      (c) => c.workspace_id === summary.workspaceId && c.kind === manualDir
+    );
+    const chosenCat = wsCats.find((c) => c.slug === manualCatSlug) ?? wsCats[0];
+    const chosenAcc =
+      wsAccounts.find((a) => a.id === manualAccId) ??
+      wsAccounts.find((a) => a.kind === 'CASH') ??
+      wsAccounts[0];
+
+    const phrase = `${manualDir === 'INCOME' ? '+' : ''}${manualNote.trim() || chosenCat?.name || 'Giao dịch'} ${amt}đ ${
+      chosenAcc?.institution_id ?? ''
+    } ${manualDir === 'EXPENSE' && manualReimb ? 'chi hộ' : ''}`.trim();
+
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/finance/quick-add', {
+        method: 'POST',
+        body: JSON.stringify({
+          text: phrase,
+          workspaceId: summary.workspaceId,
+          accountId: chosenAcc?.id,
+        }),
+      });
+      setActiveSheet(null);
+      setManualAmount('');
+      setManualNote('');
+      setManualReimb(false);
+      await onRefresh();
+      onNotify(`Đã lưu ${manualDir === 'EXPENSE' ? '-' : '+'}${formatVnd(amt)}!`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Lỗi lưu giao dịch.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVoiceToggle = () => {
+    const SpeechRec =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      onNotify('Trình duyệt chưa bật micro. Bạn có thể gõ nhanh ở ô trắng hoặc bấm ➕ Ghi thu chi!');
+      return;
+    }
+    if (recording) {
+      setRecording(false);
+      return;
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const recognition = new (SpeechRec as any)();
+      recognition.lang = 'vi-VN';
+      recognition.onstart = () => setRecording(true);
+      recognition.onend = () => setRecording(false);
+      recognition.onerror = () => setRecording(false);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      recognition.onresult = (event: any) => {
+        const transcript = String(event.results?.[0]?.[0]?.transcript ?? '').trim();
+        if (transcript) {
+          setQuickText(transcript);
+          void handleQuickSubmit(undefined, transcript);
+        }
+      };
+      recognition.start();
+    } catch {
+      setRecording(false);
+    }
+  };
+
+  const handleReconcileCash = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cashAccount) return;
+    const val = Number.parseInt(actualCashStr.replace(/[^\d]/g, ''), 10);
+    if (!Number.isFinite(val) || val < 0) return;
+    try {
+      const res = await apiFetch<{ diffVnd: number }>('/api/finance/reconcile-cash', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: cashAccount.id, actualCashVnd: val }),
+      });
+      setActiveSheet(null);
+      await onRefresh();
+      onNotify(
+        res.diffVnd < 0
+          ? `Đã bù phần lệch ${formatVnd(Math.abs(res.diffVnd))} vào Chi vặt!`
+          : 'Đã khớp số dư tiền mặt!'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Lỗi khớp tiền mặt.');
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const token = getStoredToken();
+      const resp = await fetch(
+        `/api/finance/export.csv?workspaceId=${encodeURIComponent(summary.workspaceId)}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: 'include',
+        }
+      );
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `so-thu-chi-${summary.monthKey}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify('Đã tải file Excel CSV!');
+    } catch {
+      onNotify('Không thể tải file CSV.');
+    }
+  };
+
+  const filteredTransactions = recentTransactions.filter((t) => {
+    if (txFilter === 'EXPENSE') return t.type === 'EXPENSE';
+    if (txFilter === 'INCOME') return t.type === 'INCOME';
+    if (txFilter === 'TRANSFER') return t.type === 'TRANSFER';
+    if (txFilter === 'REIMB') return t.is_reimbursable === 1;
+    return true;
+  });
+
+  const topAlert = summary.burnRateAlerts[0];
+  const wsCatsForManual = categories.filter(
+    (c) => c.workspace_id === summary.workspaceId && c.kind === manualDir
+  );
+
+  return (
+    <div>
+      {/* 1. Shopee Signature Orange Top Banner + White Quick-Input Bar */}
+      <header className="shopee-banner">
+        <div className="shopee-top-row">
+          <h1 className="shopee-brand" style={{ margin: 0 }}>
+            <span>📒</span>
+            <span>Sổ Thu Chi</span>
+          </h1>
+          <button
+            id="ws-picker-btn"
+            type="button"
+            className="shopee-ws-chip"
+            onClick={() => setActiveSheet('WORKSPACES')}
+          >
+            <span>Sổ: {summary.workspaceName}</span>
+            <span>▾</span>
+          </button>
+        </div>
+
+        <form className="shopee-search-bar" onSubmit={handleQuickSubmit}>
+          <input
+            id="quick-add-input"
+            className="shopee-search-input"
+            type="text"
+            placeholder='Gõ nhanh: "phở 45k", "đổ xăng 60k momo"...'
+            value={quickText}
+            onChange={(e) => setQuickText(e.target.value)}
+          />
+          <button
+            id="quick-add-voice-btn"
+            type="button"
+            className={`shopee-mic-btn ${recording ? 'recording' : ''}`}
+            onClick={handleVoiceToggle}
+            aria-label="Nhập giọng nói"
+          >
+            {recording ? <MicOff size={16} /> : <Mic size={16} />}
+          </button>
+          <button
+            id="quick-add-submit-btn"
+            type="submit"
+            className="shopee-record-btn"
+            disabled={submitting || !quickText.trim()}
+          >
+            Ghi
+          </button>
+        </form>
+      </header>
+
+      {/* 2. Floating ShopeePay-Style Wallet Summary Card */}
+      <section className="shopee-wallet-float" aria-label="Tóm tắt tiền được tiêu hôm nay">
+        <button
+          id="toggle-formula-btn"
+          type="button"
+          className="wallet-left"
+          onClick={() => setActiveSheet('FORMULA')}
+        >
+          <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+            {isPersonal ? 'Hôm nay được tiêu ⓘ' : `Số dư ${summary.workspaceName}`}
+          </div>
+          <div
+            id="safe-to-spend-value"
+            className={`safe-big-num ${isPersonal && isOverToday ? 'over' : ''}`}
+          >
+            {isPersonal
+              ? formatVnd(summary.remainingTodayVnd)
+              : formatVnd(summary.totalAccountBalanceVnd)}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }} className="num">
+            {isPersonal
+              ? `Đã tiêu hôm nay: ${formatVnd(summary.spentTodayVnd)}`
+              : `Đã chi tháng: ${formatVnd(summary.spentMonthNetVnd)}`}
+          </div>
+        </button>
+
+        <button
+          id="open-wallets-sheet-btn"
+          type="button"
+          className="wallet-right"
+          onClick={() => setActiveSheet('WALLETS')}
+        >
+          <div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Tổng tiền các ví ›</div>
+            <div className="num" style={{ fontWeight: 700, fontSize: 14 }}>
+              {formatVnd(summary.totalAccountBalanceVnd)}
+            </div>
+          </div>
+          {isPersonal && (
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Dư nợ thẻ &amp; Nợ</div>
+              <div
+                className="num"
+                style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--brand-orange)' }}
+              >
+                {formatVnd(summary.totalDebtPayableVnd)}
+              </div>
+            </div>
+          )}
+        </button>
+      </section>
+
+      {/* 3. Shopee 8-Icon Quick Action Grid */}
+      <section className="shopee-section-flat">
+        <div className="shopee-icon-grid">
+          <button
+            id="tile-easy-add"
+            type="button"
+            className="shortcut-tile"
+            onClick={() => {
+              setManualAccId(cashAccount?.id ?? wsAccounts[0]?.id ?? '');
+              setActiveSheet('EASY_ADD');
+            }}
+          >
+            <span className="shortcut-box" style={{ background: '#FFF1EE' }}>
+              ➕
+            </span>
+            <span className="shortcut-label">Ghi thu chi</span>
+          </button>
+
+          <button
+            id="tile-debts"
+            type="button"
+            className="shortcut-tile"
+            onClick={onOpenDebts}
+          >
+            <span className="shortcut-box" style={{ background: '#FFE4E6' }}>
+              💳
+            </span>
+            <span className="shortcut-label">Sổ Nợ &amp; Thẻ</span>
+            {summary.creditCardDebtVnd > 0 && (
+              <span className="tile-badge">!</span>
+            )}
+          </button>
+
+          <button
+            id="tile-review"
+            type="button"
+            className="shortcut-tile"
+            onClick={onOpenSwipeReview}
+          >
+            <span className="shortcut-box" style={{ background: '#FEF3C7' }}>
+              ⚡
+            </span>
+            <span className="shortcut-label">Duyệt nhanh</span>
+            {summary.pendingReviewCount > 0 && (
+              <span className="tile-badge">{summary.pendingReviewCount}</span>
+            )}
+          </button>
+
+          <button
+            id="tile-reimb"
+            type="button"
+            className="shortcut-tile"
+            onClick={onOpenLedger}
+          >
+            <span className="shortcut-box" style={{ background: '#E6F7F4' }}>
+              🤝
+            </span>
+            <span className="shortcut-label">Chi hộ nhóm</span>
+            {summary.openReceivableVnd > 0 && (
+              <span className="tile-badge" style={{ background: 'var(--brand-teal)' }}>
+                !
+              </span>
+            )}
+          </button>
+
+          <button
+            id="tile-cash"
+            type="button"
+            className="shortcut-tile"
+            onClick={() => setActiveSheet('CASH_RECONCILE')}
+          >
+            <span className="shortcut-box" style={{ background: '#EFF6FF' }}>
+              💵
+            </span>
+            <span className="shortcut-label">Khớp tiền mặt</span>
+          </button>
+
+          <button
+            id="tile-wallets"
+            type="button"
+            className="shortcut-tile"
+            onClick={() => setActiveSheet('WALLETS')}
+          >
+            <span className="shortcut-box" style={{ background: '#F3E8FF' }}>
+              🏦
+            </span>
+            <span className="shortcut-label">Ví &amp; Thẻ</span>
+          </button>
+
+          <button
+            id="tile-csv"
+            type="button"
+            className="shortcut-tile"
+            onClick={handleExportCsv}
+          >
+            <span className="shortcut-box" style={{ background: '#ECFCCB' }}>
+              📥
+            </span>
+            <span className="shortcut-label">Xuất Excel</span>
+          </button>
+
+          <button
+            id="tile-connect"
+            type="button"
+            className="shortcut-tile"
+            onClick={onOpenConnect}
+          >
+            <span className="shortcut-box" style={{ background: '#FFEDD5' }}>
+              📲
+            </span>
+            <span className="shortcut-label">Tự động SMS</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 4. Single-Line Compact Burn Rate Flash Notice (Zero visual clutter!) */}
+      {topAlert && (
+        <div className="flash-notice-bar">
+          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span className="flash-tag">LƯU Ý</span>
+            <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% — nên giữ{' '}
+            <strong className="num">{formatVnd(topAlert.newDailyCeilingVnd)}/ngày</strong>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenBudget}
+            style={{ color: 'var(--brand-orange)', fontWeight: 700, fontSize: 12, flexShrink: 0 }}
+          >
+            Xem ›
+          </button>
+        </div>
+      )}
+
+      {/* 5. Clean Shopee Underline Transaction Feed */}
+      <section style={{ background: 'var(--bg-surface)' }}>
+        <div className="underline-tabs">
+          {(
+            [
+              ['ALL', 'Tất cả'],
+              ['EXPENSE', 'Khoản chi'],
+              ['INCOME', 'Khoản thu'],
+              ['REIMB', 'Chi hộ'],
+              ['TRANSFER', 'Chuyển ví'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`u-tab ${txFilter === key ? 'active' : ''}`}
+              onClick={() => setTxFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ padding: '0 14px' }}>
+          {filteredTransactions.length === 0 ? (
+            <div
+              style={{
+                textAlign: 'center',
+                padding: '32px 12px',
+                color: 'var(--ink-secondary)',
+                fontSize: 13,
+              }}
+            >
+              Chưa có giao dịch nào trong mục này.
+            </div>
+          ) : (
+            <div className="tx-list">
+              {filteredTransactions.map((tx) => {
+                const emoji =
+                  tx.type === 'TRANSFER'
+                    ? '⇄'
+                    : CAT_EMOJI[tx.category_slug ?? ''] ?? '🧾';
+                return (
+                  <div key={tx.id} className="tx-item">
+                    <div className="tx-avatar">{emoji}</div>
+                    <div className="tx-main">
+                      <div className="tx-title">{tx.note || tx.counterparty || 'Giao dịch'}</div>
+                      <div className="tx-sub">
+                        <span>{tx.account_name}</span>
+                        <span>•</span>
+                        <span>
+                          {tx.type === 'TRANSFER'
+                            ? 'Chuyển ví (Không tính chi)'
+                            : tx.category_name ?? 'Khác'}
+                        </span>
+                        {tx.is_reimbursable === 1 && (
+                          <span className="tx-badge reimb">Chi hộ</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="tx-amount-col">
+                      <div className={`tx-amount ${tx.type.toLowerCase()}`}>
+                        {tx.type === 'EXPENSE'
+                          ? `-${formatVnd(tx.net_amount_vnd)}`
+                          : tx.type === 'INCOME'
+                            ? `+${formatVnd(tx.net_amount_vnd)}`
+                            : formatVnd(tx.amount_vnd)}
+                      </div>
+                      {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
+                        <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
+                      ) : (
+                        <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                          {formatShortDateTime(tx.occurred_at)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Bottom Sheets */}
+      {activeSheet && (
+        <div className="modal-backdrop" onClick={() => setActiveSheet(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            {activeSheet === 'EASY_ADD' && (
+              <div className="form-stack">
+                <div className="section-heading" style={{ marginBottom: 2 }}>
+                  <span>➕ Ghi Thu / Chi nhanh</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSheet(null)}
+                    style={{ fontSize: 12, color: 'var(--ink-secondary)' }}
+                  >
+                    Đóng ✕
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={manualDir === 'EXPENSE' ? 'primary-btn' : 'secondary-btn'}
+                    onClick={() => {
+                      setManualDir('EXPENSE');
+                      setManualCatSlug('food');
+                    }}
+                  >
+                    Khoản Chi (-)
+                  </button>
+                  <button
+                    type="button"
+                    className={manualDir === 'INCOME' ? 'primary-btn' : 'secondary-btn'}
+                    style={
+                      manualDir === 'INCOME' ? { background: 'var(--brand-teal)' } : undefined
+                    }
+                    onClick={() => {
+                      setManualDir('INCOME');
+                      setManualCatSlug('salary');
+                    }}
+                  >
+                    Khoản Thu (+)
+                  </button>
+                </div>
+
+                <input
+                  className="text-input num"
+                  type="number"
+                  step={1000}
+                  placeholder="Nhập số tiền (VD: 45000)"
+                  value={manualAmount}
+                  onChange={(e) => setManualAmount(e.target.value)}
+                  style={{ fontSize: 17, fontWeight: 700 }}
+                />
+
+                <div style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+                  {[20000, 35000, 50000, 100000, 200000, 500000].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className="quick-chip num"
+                      onClick={() => setManualAmount(String(v))}
+                    >
+                      {v / 1000}k
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, 1fr)',
+                    gap: 8,
+                  }}
+                >
+                  {wsCatsForManual.map((c) => {
+                    const picked = c.slug === manualCatSlug;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setManualCatSlug(c.slug)}
+                        style={{
+                          padding: '8px 4px',
+                          borderRadius: 10,
+                          border: picked
+                            ? '1.5px solid var(--brand-orange)'
+                            : '1px solid var(--hairline)',
+                          background: picked ? 'var(--brand-orange-soft)' : 'var(--bg-surface)',
+                          textAlign: 'center',
+                        }}
+                      >
+                        <div style={{ fontSize: 18 }}>{CAT_EMOJI[c.slug] ?? '📌'}</div>
+                        <div
+                          style={{
+                            fontSize: 11,
+                            fontWeight: picked ? 700 : 500,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            marginTop: 2,
+                          }}
+                        >
+                          {c.name}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <select
+                    className="select-input"
+                    value={manualAccId}
+                    onChange={(e) => setManualAccId(e.target.value)}
+                  >
+                    {wsAccounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="text-input"
+                    type="text"
+                    placeholder="Ghi chú (tùy chọn)"
+                    value={manualNote}
+                    onChange={(e) => setManualNote(e.target.value)}
+                  />
+                </div>
+
+                {manualDir === 'EXPENSE' && (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 12.5,
+                      color: 'var(--ink-secondary)',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={manualReimb}
+                      onChange={(e) => setManualReimb(e.target.checked)}
+                    />
+                    <span>Đánh dấu Chi hộ (ứng tiền trước cho bạn bè)</span>
+                  </label>
+                )}
+
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={submitting}
+                  onClick={handleEasyAddSave}
+                >
+                  Lưu vào Sổ Thu Chi
+                </button>
+              </div>
+            )}
+
+            {activeSheet === 'FORMULA' && (
+              <div className="form-stack">
+                <div className="section-heading">
+                  <span>Cách tính tiền được tiêu hôm nay</span>
+                  <button type="button" onClick={() => setActiveSheet(null)}>
+                    ✕
+                  </button>
+                </div>
+                <div
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    padding: 12,
+                    borderRadius: 10,
+                    fontSize: 13,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Thu nhập tháng</span>
+                    <strong className="num" style={{ color: 'var(--brand-teal)' }}>
+                      +{formatVnd(summary.monthlyIncomeVnd)}
+                    </strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Trừ Tiết kiệm + Hóa đơn + Quỹ tích lũy</span>
+                    <strong className="num">-{formatVnd(summary.totalCommitmentsVnd)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Trừ Đã tiêu từ đầu tháng</span>
+                    <strong className="num">-{formatVnd(summary.spentMonthNetVnd)}</strong>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      borderTop: '1px solid var(--hairline-strong)',
+                      paddingTop: 6,
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>Chia đều {summary.daysRemainingIncludingToday} ngày còn lại</span>
+                    <span className="num" style={{ color: 'var(--brand-orange)' }}>
+                      {formatVnd(summary.dailyOpeningAllowanceVnd)}/ngày
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeSheet === 'WALLETS' && (
+              <div className="form-stack">
+                <div className="section-heading">
+                  <span>🏦 Ví & Tài khoản ({summary.workspaceName})</span>
+                  <button type="button" onClick={() => setActiveSheet(null)}>
+                    ✕
+                  </button>
+                </div>
+                <div className="tx-list">
+                  {wsAccounts.map((a) => (
+                    <div key={a.id} className="tx-item">
+                      <span style={{ fontWeight: 600 }}>{a.name}</span>
+                      <strong className="num">{formatVnd(a.balance_vnd)}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeSheet === 'CASH_RECONCILE' && (
+              <form className="form-stack" onSubmit={handleReconcileCash}>
+                <div className="section-heading">
+                  <span>💵 Khớp tiền mặt trong bóp</span>
+                  <button type="button" onClick={() => setActiveSheet(null)}>
+                    ✕
+                  </button>
+                </div>
+                {cashAccount ? (
+                  <>
+                    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                      Sổ đang ghi còn <strong>{formatVnd(cashAccount.balance_vnd)}</strong>. Nhập số
+                      tiền thực tế bạn đếm trong bóp (phần hụt tự đưa vào <em>Chi vặt</em>):
+                    </p>
+                    <input
+                      className="text-input num"
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={actualCashStr}
+                      onChange={(e) => setActualCashStr(e.target.value)}
+                    />
+                    <button type="submit" className="primary-btn">
+                      Cập nhật số dư thực tế
+                    </button>
+                  </>
+                ) : (
+                  <p style={{ margin: 0, fontSize: 13 }}>Sổ này chưa có ví Tiền mặt.</p>
+                )}
+              </form>
+            )}
+
+            {activeSheet === 'WORKSPACES' && (
+              <div className="form-stack">
+                <div className="section-heading">
+                  <span>🗂️ Chọn Sổ (Tách riêng dòng tiền)</span>
+                  <button type="button" onClick={() => setActiveSheet(null)}>
+                    ✕
+                  </button>
+                </div>
+                {workspaces.map((w) => {
+                  const active = w.id === summary.workspaceId;
+                  return (
+                    <button
+                      key={w.id}
+                      id={`ws-tab-${w.type.toLowerCase()}`}
+                      type="button"
+                      onClick={async () => {
+                        setActiveSheet(null);
+                        await onSelectWorkspace(w.id);
+                      }}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        border: active
+                          ? '1.5px solid var(--brand-orange)'
+                          : '1px solid var(--hairline)',
+                        background: active ? 'var(--brand-orange-soft)' : 'var(--bg-surface)',
+                        textAlign: 'left',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>Sổ {w.name}</div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                          {w.type === 'PERSONAL'
+                            ? 'Tính tiền được tiêu hằng ngày'
+                            : 'Tách riêng — Không lẫn vào chi tiêu cá nhân'}
+                        </div>
+                      </div>
+                      {active && <span style={{ color: 'var(--brand-orange)', fontWeight: 700 }}>✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

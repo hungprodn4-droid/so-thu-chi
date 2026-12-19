@@ -1,0 +1,268 @@
+{
+  "version": "2026.12.2",
+  "updatedAt": "2026-12-16T00:00:00.000Z",
+  "description": "Remote-Config Parsing Rules cho Ngân hàng & Ví điện tử Việt Nam (Hot-reloadable)",
+  "institutions": [
+    {
+      "id": "vcb",
+      "name": "Vietcombank",
+      "kind": "BANK",
+      "packageNames": ["com.VCB", "com.vcb.digibank"],
+      "senderAliases": ["Vietcombank", "VCB", "VCBDigibank"],
+      "patterns": [
+        {
+          "name": "VCB SMS & Digibank OTT",
+          "regex": "(?:SD TK|Số dư TK(?:\\s*VCB)?)\\s*(?<account>[\\dA-Za-z*x]+)\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ|VNĐ)(?:[^.]*?\\b(?:SD|Số dư(?:\\s*hiện tại)?)[:\\s]*(?<balance>[\\d.,]+)\\s*(?:VND|đ|VNĐ))?(?:.*?(?:Ref|ND|Nội dung)[:\\s]+(?<note>.+))?$",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "tcb",
+      "name": "Techcombank",
+      "kind": "BANK",
+      "packageNames": ["vn.com.techcombank.bb.app", "com.techcombank.mobile"],
+      "senderAliases": ["Techcombank", "TCB", "Techcombank Mobile"],
+      "patterns": [
+        {
+          "name": "TCB Multi-line & Single-line GD",
+          "regex": "(?:TK\\s*(?<account>[\\d*x]+))?.*?(?:So tien GD|GD)[:\\s]*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)(?:.*?TK\\s*(?<accountAlt>[\\d*x]+))?(?:.*?(?:So du|SD)[:\\s]*(?<balance>[\\d.,]+)\\s*(?:VND|đ))?(?:.*?(?:ND|Nội dung)[:\\s]*(?<note>.+))?$",
+          "flags": "is"
+        },
+        {
+          "name": "TCB Vừa giảm/tăng",
+          "regex": "Tài khoản\\s*(?<account>[\\d*x]+)\\s*vừa\\s*(?<verb>giảm|tăng|cộng|trừ)\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "mbbank",
+      "name": "MB Bank",
+      "kind": "BANK",
+      "packageNames": ["com.mbmobile"],
+      "senderAliases": ["MBBank", "MB", "MB Bank"],
+      "patterns": [
+        {
+          "name": "MB Pipe Format",
+          "regex": "TK\\s*(?<account>[\\d*x]+)\\s*\\|\\s*GD:\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)(?:\\s*(?<time>[\\d/]+\\s+[\\d:]+))?\\s*\\|\\s*SD:\\s*(?<balance>[\\d.,]+)\\s*(?:VND|đ)(?:\\s*\\|\\s*(?:ND:\\s*)?(?<note>.+))?$",
+          "flags": "is"
+        },
+        {
+          "name": "MB Biến động số dư",
+          "regex": "TK\\s*(?<account>[\\d*x]+)\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "acb",
+      "name": "ACB",
+      "kind": "BANK",
+      "packageNames": ["mobile.acb.com.vn", "com.acb.acbmobile"],
+      "senderAliases": ["ACB", "ACB ONE"],
+      "patterns": [
+        {
+          "name": "ACB Standard",
+          "regex": "TK\\s*(?<account>[\\d*x]+)(?:\\(VND\\))?\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "bidv",
+      "name": "BIDV",
+      "kind": "BANK",
+      "packageNames": ["com.vnpay.bidv"],
+      "senderAliases": ["BIDV", "BIDV SmartBanking"],
+      "patterns": [
+        {
+          "name": "BIDV SmartBanking",
+          "regex": "TK\\s*(?<account>[\\d*x]+)(?:\\s*tai\\s*BIDV)?\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "vietinbank",
+      "name": "VietinBank",
+      "kind": "BANK",
+      "packageNames": ["com.vietinbank.ipay"],
+      "senderAliases": ["VietinBank", "CTG", "VietinBank iPay"],
+      "patterns": [
+        {
+          "name": "VietinBank iPay Pipe",
+          "regex": "TK:(?<account>[\\d*x]+)\\|GD:(?<sign>[+-])(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "vpbank",
+      "name": "VPBank",
+      "kind": "BANK",
+      "packageNames": ["com.vnpay.vpbankonline"],
+      "senderAliases": ["VPBank", "VPBank NEO"],
+      "patterns": [
+        {
+          "name": "VPBank NEO",
+          "regex": "TK\\s*(?<account>[\\d*x]+)\\s*(?:GD\\s*)?(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "tpbank",
+      "name": "TPBank",
+      "kind": "BANK",
+      "packageNames": ["com.tpb.mb.gprsandroid"],
+      "senderAliases": ["TPBank"],
+      "patterns": [
+        {
+          "name": "TPBank Semicolon",
+          "regex": "TK:\\s*(?<account>[\\d*x]+)\\s*;\\s*PS:\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "sacombank",
+      "name": "Sacombank",
+      "kind": "BANK",
+      "packageNames": ["src.com.sacombank"],
+      "senderAliases": ["Sacombank", "Sacombank Pay"],
+      "patterns": [
+        {
+          "name": "Sacombank Standard",
+          "regex": "TK\\s*(?<account>[\\d*x]+).*?(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "vib",
+      "name": "VIB",
+      "kind": "BANK",
+      "packageNames": ["com.vn.vib.mobileapp"],
+      "senderAliases": ["VIB", "MyVIB"],
+      "patterns": [
+        {
+          "name": "MyVIB Standard",
+          "regex": "TK\\s*(?<account>[\\d*x]+)\\s*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "timo",
+      "name": "Timo",
+      "kind": "BANK",
+      "packageNames": ["io.lifestyle.timo"],
+      "senderAliases": ["Timo", "Timo Digital Bank"],
+      "patterns": [
+        {
+          "name": "Timo Spend Account",
+          "regex": "(?:Tài khoản|TK)\\s*(?<account>Spend Account|[\\d*x]+)\\s*vừa\\s*(?<verb>giảm|tăng|cộng|trừ)\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "cake",
+      "name": "Cake by VPBank",
+      "kind": "BANK",
+      "packageNames": ["xyz.be.cake"],
+      "senderAliases": ["Cake", "CAKE"],
+      "patterns": [
+        {
+          "name": "Cake Notification",
+          "regex": "Cake:\\s*(?:TK[^+-]*?)?(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:VND|đ)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "momo",
+      "name": "MoMo",
+      "kind": "EWALLET",
+      "packageNames": ["com.mservice.momotransfer"],
+      "senderAliases": ["MoMo", "Ví MoMo", "MOMO"],
+      "patterns": [
+        {
+          "name": "MoMo Thanh toán / Chuyển tiền",
+          "regex": "Bạn vừa\\s*(?<verb>thanh toán|chuyển)\\s*(?<amount>[\\d.,]+)\\s*(?:đ|VND)\\s*(?:cho|đến)\\s*(?<counterparty>[^.]+?)(?=\\s+(?:qua|trên)\\s+(?:Ví\\s+)?MoMo|\\.|$)",
+          "flags": "is",
+          "defaultDirection": "EXPENSE"
+        },
+        {
+          "name": "MoMo Nhận tiền",
+          "regex": "Bạn vừa\\s*(?<verb>nhận)\\s*(?<amount>[\\d.,]+)\\s*(?:đ|VND)\\s*từ\\s*(?<counterparty>[^.]+?)(?=\\s+(?:qua|trên)\\s+(?:Ví\\s+)?MoMo|\\.|$)",
+          "flags": "is",
+          "defaultDirection": "INCOME"
+        },
+        {
+          "name": "MoMo Nạp/Biến động +/-",
+          "regex": "(?:Ví\\s*)?MoMo[:\\s]*(?<sign>[+-])\\s*(?<amount>[\\d.,]+)\\s*(?:đ|VND)\\s*(?<note>[^.]*)",
+          "flags": "is"
+        }
+      ]
+    },
+    {
+      "id": "zalopay",
+      "name": "ZaloPay",
+      "kind": "EWALLET",
+      "packageNames": ["vn.com.vng.zalopay"],
+      "senderAliases": ["ZaloPay"],
+      "patterns": [
+        {
+          "name": "ZaloPay Thanh toán",
+          "regex": "ZaloPay:\\s*(?<verb>Thanh toán|Chuyển tiền)(?:\\s*thành công)?\\s*(?<amount>[\\d.,]+)\\s*(?:đ|VND)(?:\\s*(?:cho|đến)\\s*(?<counterparty>[^.]+))?",
+          "flags": "is",
+          "defaultDirection": "EXPENSE"
+        },
+        {
+          "name": "ZaloPay Nhận tiền",
+          "regex": "ZaloPay:\\s*(?<verb>Nhận tiền|Nạp tiền)(?:\\s*thành công)?\\s*\\+?(?<amount>[\\d.,]+)\\s*(?:đ|VND)(?:\\s*từ\\s*(?<counterparty>[^.]+))?",
+          "flags": "is",
+          "defaultDirection": "INCOME"
+        }
+      ]
+    },
+    {
+      "id": "shopeepay",
+      "name": "ShopeePay",
+      "kind": "EWALLET",
+      "packageNames": ["com.beeasy.airpay"],
+      "senderAliases": ["ShopeePay"],
+      "patterns": [
+        {
+          "name": "ShopeePay Thanh toán",
+          "regex": "ShopeePay:\\s*(?<verb>Thanh toán|Chuyển tiền)(?:\\s*thành công)?\\s*(?<amount>[\\d.,]+)\\s*(?:đ|VND)(?:\\s*cho\\s*(?<note>[^.]+))?",
+          "flags": "is",
+          "defaultDirection": "EXPENSE"
+        }
+      ]
+    },
+    {
+      "id": "credit_card",
+      "name": "Thẻ tín dụng",
+      "kind": "CREDIT",
+      "packageNames": ["com.vn.vib.mobileapp", "com.hsbc.mobilebanking", "com.shinhan.global.vn"],
+      "senderAliases": ["Credit", "The tin dung", "Thẻ tín dụng", "Visa", "Mastercard", "HSBC", "Shinhan"],
+      "patterns": [
+        {
+          "name": "VN Credit Card Swipe / Online Spend",
+          "regex": "(?:Thẻ\\s*(?:tín dụng)?|The\\s*(?:tin dung)?|Credit\\s*Card)\\s*(?:[A-Za-z]*\\s*)?(?<account>[\\d*x]{4,16})?.*?(?:chi tiêu|chi tieu|thanh toán|thanh toan|GD|giao dịch|mua hàng|mua hang|trừ)\\s*(?:tại\\s*(?<counterparty>[^\\d.,]+?)\\s*)?(?:số tiền\\s*)?[-]?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:\\s*(?:tại|tai|ở)\\s*(?<note>[^.,]+))?",
+          "flags": "is",
+          "defaultDirection": "EXPENSE"
+        },
+        {
+          "name": "VN Credit Card Amount-First Spend",
+          "regex": "(?:Thẻ\\s*(?:tín dụng)?|The\\s*(?:tin dung)?|Visa|Mastercard)\\s*(?<account>[\\d*x]{4,16})?[^\\d]*?(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)\\s*(?:tại|tai|at)\\s*(?<counterparty>[^.,]+)",
+          "flags": "is",
+          "defaultDirection": "EXPENSE"
+        }
+      ]
+    }
+  ]
+}

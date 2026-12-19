@@ -1,0 +1,553 @@
+import type { DbInstance } from '../db/schema.ts';
+import { categorizeTransaction } from './categorizer.ts';
+import { generateId } from '../utils/crypto.ts';
+
+export interface IngestTransactionInput {
+  userId: string;
+  workspaceId?: string;
+  accountId?: string;
+  institutionId?: string | null;
+  accountHint?: string | null;
+  categoryId?: string | null;
+  direction: 'EXPENSE' | 'INCOME' | 'TRANSFER';
+  amountVnd: number;
+  balanceAfterVnd?: number | null;
+  counterparty?: string | null;
+  counterpartyAccount?: string | null;
+  note: string;
+  rawSourceText?: string | null;
+  source: 'WEBHOOK' | 'TELEGRAM' | 'NLP' | 'MANUAL' | 'RECONCILE' | 'DEMO';
+  occurredAt?: string;
+  dedupHash?: string | null;
+  isReimbursable?: boolean;
+  expectedSelfShareVnd?: number | null;
+  isTransferHint?: boolean;
+  isRefundHint?: boolean;
+  forceConfirmed?: boolean;
+}
+
+export interface IngestResult {
+  duplicate: boolean;
+  pairedAsTransfer: boolean;
+  pairedWithTransactionId: string | null;
+  suggestedReimbursableExpenseId: string | null;
+  transaction: Record<string, unknown>;
+}
+
+const TRANSFER_PAIR_WINDOW_MINUTES = 15;
+
+function resolveAccountAndWorkspace(
+  db: DbInstance,
+  input: IngestTransactionInput
+): { accountId: string; workspaceId: string; accountName: string } {
+  if (input.accountId) {
+    const acc = db
+      .prepare('SELECT id, workspace_id, name FROM accounts WHERE id = ? AND user_id = ?')
+      .get(input.accountId, input.userId) as
+      | { id: string; workspace_id: string; name: string }
+      | undefined;
+    if (acc) {
+      return { accountId: acc.id, workspaceId: acc.workspace_id, accountName: acc.name };
+    }
+  }
+
+  const allAccounts = db
+    .prepare(
+      `SELECT a.id, a.workspace_id, a.name, a.kind, a.institution_id, a.account_number_hint, w.is_default
+       FROM accounts a
+       JOIN workspaces w ON w.id = a.workspace_id
+       WHERE a.user_id = ?
+       ORDER BY w.is_default DESC, a.created_at ASC`
+    )
+    .all(input.userId) as Array<{
+    id: string;
+    workspace_id: string;
+    name: string;
+    kind: string;
+    institution_id: string | null;
+    account_number_hint: string | null;
+    is_default: number;
+  }>;
+
+  if (allAccounts.length === 0) {
+    throw new Error('Không tìm thấy tài khoản/ví nào cho người dùng này.');
+  }
+
+  const scoped = input.workspaceId
+    ? allAccounts.filter((a) => a.workspace_id === input.workspaceId)
+    : allAccounts;
+  const pool = scoped.length > 0 ? scoped : allAccounts;
+
+  // 1. Exact institution + last-4 account hint match (crucial when user has Personal VCB + Business VCB!)
+  if (input.institutionId && input.accountHint) {
+    const exactHint = allAccounts.find(
+      (a) =>
+        a.institution_id === input.institutionId &&
+        a.account_number_hint &&
+        input.accountHint!.endsWith(a.account_number_hint)
+    );
+    if (exactHint) {
+      return {
+        accountId: exactHint.id,
+        workspaceId: exactHint.workspace_id,
+        accountName: exactHint.name,
+      };
+    }
+  }
+
+  // 2. Institution match within requested workspace (or default workspace)
+  if (input.institutionId) {
+    const instMatch =
+      pool.find((a) => a.institution_id === input.institutionId) ??
+      allAccounts.find((a) => a.institution_id === input.institutionId);
+    if (instMatch) {
+      return {
+        accountId: instMatch.id,
+        workspaceId: instMatch.workspace_id,
+        accountName: instMatch.name,
+      };
+    }
+  }
+
+  // 3. Fallback: cash for quick NLP/Manual small entries, or first account in pool
+  const fallback =
+    (input.source === 'NLP'
+      ? pool.find((a) => a.kind === 'CASH') ?? pool[0]
+      : pool[0]) ?? allAccounts[0]!;
+
+  return {
+    accountId: fallback.id,
+    workspaceId: fallback.workspace_id,
+    accountName: fallback.name,
+  };
+}
+
+export function ingestAndCleanTransaction(
+  db: DbInstance,
+  input: IngestTransactionInput
+): IngestResult {
+  if (input.amountVnd <= 0 || !Number.isFinite(input.amountVnd)) {
+    throw new Error('Số tiền giao dịch phải lớn hơn 0đ.');
+  }
+
+  // 1. Idempotency / Deduplication check
+  if (input.dedupHash) {
+    const existing = db
+      .prepare('SELECT * FROM transactions WHERE user_id = ? AND dedup_hash = ?')
+      .get(input.userId, input.dedupHash) as Record<string, unknown> | undefined;
+
+    if (existing) {
+      return {
+        duplicate: true,
+        pairedAsTransfer: Boolean(existing.transfer_pair_id),
+        pairedWithTransactionId: null,
+        suggestedReimbursableExpenseId: null,
+        transaction: existing,
+      };
+    }
+  }
+
+  const resolved = resolveAccountAndWorkspace(db, input);
+  const occurredAt = input.occurredAt ?? new Date().toISOString();
+  const nowIso = new Date().toISOString();
+
+  // 2. Categorization & Confidence scoring
+  let categoryId = input.categoryId ?? null;
+  let confidence = 1.0;
+  let reviewStatus: 'CONFIRMED' | 'NEEDS_REVIEW' = 'CONFIRMED';
+
+  if (input.direction !== 'TRANSFER') {
+    if (!categoryId) {
+      const catRes = categorizeTransaction(db, {
+        userId: input.userId,
+        workspaceId: resolved.workspaceId,
+        direction: input.direction,
+        amountVnd: input.amountVnd,
+        note: input.note,
+        counterparty: input.counterparty,
+        counterpartyAccount: input.counterpartyAccount,
+        occurredAt,
+        source: input.source,
+        isTransferHint: input.isTransferHint,
+        isRefundHint: input.isRefundHint,
+      });
+      categoryId = catRes.categoryId;
+      confidence = catRes.confidence;
+      reviewStatus = input.forceConfirmed ? 'CONFIRMED' : catRes.reviewStatus;
+    } else if (!input.forceConfirmed && (input.isTransferHint || input.isRefundHint)) {
+      reviewStatus = 'NEEDS_REVIEW';
+      confidence = 0.7;
+    }
+  }
+
+  const txId = generateId('tx');
+  let finalType: 'EXPENSE' | 'INCOME' | 'TRANSFER' = input.direction;
+  let netAmountVnd = input.direction === 'TRANSFER' ? 0 : Math.round(input.amountVnd);
+  let transferPairId: string | null = null;
+  let pairedWithId: string | null = null;
+
+  const runAtomic = db.transaction(() => {
+    // 3. Anti-Double Counting: Check for matching opposite-direction internal transfer leg within ±15 minutes!
+    if (input.direction === 'EXPENSE' || input.direction === 'INCOME') {
+      const oppositeType = input.direction === 'EXPENSE' ? 'INCOME' : 'EXPENSE';
+      const txMs = new Date(occurredAt).getTime();
+      const windowMs = TRANSFER_PAIR_WINDOW_MINUTES * 60 * 1000;
+      const minIso = new Date(txMs - windowMs).toISOString();
+      const maxIso = new Date(txMs + windowMs).toISOString();
+
+      const candidate = db
+        .prepare(
+          `SELECT t.id, t.account_id, a.name as account_name
+           FROM transactions t
+           JOIN accounts a ON a.id = t.account_id
+           WHERE t.user_id = ?
+             AND t.account_id != ?
+             AND t.type = ?
+             AND t.amount_vnd = ?
+             AND t.transfer_pair_id IS NULL
+             AND t.is_reimbursable = 0
+             AND t.review_status != 'IGNORED'
+             AND t.occurred_at >= ?
+             AND t.occurred_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM reimbursement_links rl
+               WHERE rl.expense_tx_id = t.id OR rl.refund_tx_id = t.id
+             )
+           ORDER BY ABS(strftime('%s', t.occurred_at) - strftime('%s', ?)) ASC
+           LIMIT 1`
+        )
+        .get(
+          input.userId,
+          resolved.accountId,
+          oppositeType,
+          Math.round(input.amountVnd),
+          minIso,
+          maxIso,
+          occurredAt
+        ) as { id: string; account_id: string; account_name: string } | undefined;
+
+      if (candidate) {
+        transferPairId = generateId('pair');
+        pairedWithId = candidate.id;
+        finalType = 'TRANSFER';
+        netAmountVnd = 0;
+        categoryId = null;
+        confidence = 0.99;
+        reviewStatus = 'CONFIRMED';
+
+        // Upgrade the earlier opposite leg into TRANSFER as well -> zero double counting!
+        db.prepare(
+          `UPDATE transactions
+           SET type = 'TRANSFER',
+               net_amount_vnd = 0,
+               category_id = NULL,
+               transfer_pair_id = ?,
+               confidence = 0.99,
+               review_status = 'CONFIRMED'
+           WHERE id = ? AND user_id = ?`
+        ).run(transferPairId, candidate.id, input.userId);
+      }
+    }
+
+    // 4. Insert the transaction
+    db.prepare(
+      `INSERT INTO transactions (
+        id, user_id, workspace_id, account_id, category_id, type,
+        amount_vnd, net_amount_vnd, counterparty, counterparty_account, note,
+        raw_source_text, source, confidence, review_status, transfer_pair_id,
+        is_reimbursable, expected_self_share_vnd, occurred_at, dedup_hash, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      txId,
+      input.userId,
+      resolved.workspaceId,
+      resolved.accountId,
+      categoryId,
+      finalType,
+      Math.round(input.amountVnd),
+      netAmountVnd,
+      input.counterparty ?? null,
+      input.counterpartyAccount ?? null,
+      input.note,
+      input.rawSourceText ?? null,
+      input.source,
+      confidence,
+      reviewStatus,
+      transferPairId,
+      input.isReimbursable ? 1 : 0,
+      input.expectedSelfShareVnd ?? null,
+      occurredAt,
+      input.dedupHash ?? null,
+      nowIso
+    );
+
+    // 5. Update Account Balance accurately
+    if (typeof input.balanceAfterVnd === 'number' && input.balanceAfterVnd >= 0) {
+      db.prepare('UPDATE accounts SET balance_vnd = ? WHERE id = ? AND user_id = ?').run(
+        Math.round(input.balanceAfterVnd),
+        resolved.accountId,
+        input.userId
+      );
+    } else if (input.direction !== 'TRANSFER') {
+      const delta =
+        input.direction === 'INCOME'
+          ? Math.round(input.amountVnd)
+          : -Math.round(input.amountVnd);
+      db.prepare(
+        'UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ? AND user_id = ?'
+      ).run(delta, resolved.accountId, input.userId);
+    }
+  });
+
+  runAtomic();
+
+  // 6. Check if an incoming payment looks like a friend's reimbursement for a recent open group expense
+  let suggestedReimbursableExpenseId: string | null = null;
+  if (finalType === 'INCOME') {
+    const openExpense = db
+      .prepare(
+        `SELECT id FROM transactions
+         WHERE user_id = ?
+           AND workspace_id = ?
+           AND type = 'EXPENSE'
+           AND is_reimbursable = 1
+           AND net_amount_vnd > 0
+           AND review_status != 'IGNORED'
+         ORDER BY occurred_at DESC
+         LIMIT 1`
+      )
+      .get(input.userId, resolved.workspaceId) as { id: string } | undefined;
+
+    if (openExpense) {
+      suggestedReimbursableExpenseId = openExpense.id;
+    }
+  }
+
+  const created = db
+    .prepare(
+      `SELECT t.*, a.name as account_name, a.kind as account_kind,
+              c.name as category_name, c.slug as category_slug, c.color as category_color
+       FROM transactions t
+       JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN categories c ON c.id = t.category_id
+       WHERE t.id = ?`
+    )
+    .get(txId) as Record<string, unknown>;
+
+  return {
+    duplicate: false,
+    pairedAsTransfer: Boolean(transferPairId),
+    pairedWithTransactionId: pairedWithId,
+    suggestedReimbursableExpenseId,
+    transaction: created,
+  };
+}
+
+export function recalculateReimbursementNetAmounts(
+  db: DbInstance,
+  userId: string,
+  expenseTxId: string,
+  refundTxId: string
+): void {
+  const expense = db
+    .prepare('SELECT id, amount_vnd FROM transactions WHERE id = ? AND user_id = ?')
+    .get(expenseTxId, userId) as { id: string; amount_vnd: number } | undefined;
+
+  if (expense) {
+    const sumExp = db
+      .prepare(
+        'SELECT COALESCE(SUM(allocated_vnd), 0) as total FROM reimbursement_links WHERE expense_tx_id = ? AND user_id = ?'
+      )
+      .get(expenseTxId, userId) as { total: number };
+    const newNet = Math.max(0, expense.amount_vnd - sumExp.total);
+    db.prepare(
+      'UPDATE transactions SET net_amount_vnd = ?, is_reimbursable = 1 WHERE id = ? AND user_id = ?'
+    ).run(newNet, expenseTxId, userId);
+  }
+
+  const refund = db
+    .prepare('SELECT id, amount_vnd FROM transactions WHERE id = ? AND user_id = ?')
+    .get(refundTxId, userId) as { id: string; amount_vnd: number } | undefined;
+
+  if (refund) {
+    const sumRef = db
+      .prepare(
+        'SELECT COALESCE(SUM(allocated_vnd), 0) as total FROM reimbursement_links WHERE refund_tx_id = ? AND user_id = ?'
+      )
+      .get(refundTxId, userId) as { total: number };
+    const newRefundNet = Math.max(0, refund.amount_vnd - sumRef.total);
+    db.prepare(
+      "UPDATE transactions SET net_amount_vnd = ?, review_status = 'CONFIRMED' WHERE id = ? AND user_id = ?"
+    ).run(newRefundNet, refundTxId, userId);
+  }
+}
+
+export function linkReimbursement(
+  db: DbInstance,
+  params: {
+    userId: string;
+    expenseTxId: string;
+    refundTxId: string;
+    allocatedVnd?: number;
+  }
+): { linkId: string; allocatedVnd: number; expenseNetVnd: number; refundNetVnd: number } {
+  const expense = db
+    .prepare(
+      "SELECT id, amount_vnd, net_amount_vnd, type FROM transactions WHERE id = ? AND user_id = ?"
+    )
+    .get(params.expenseTxId, params.userId) as
+    | { id: string; amount_vnd: number; net_amount_vnd: number; type: string }
+    | undefined;
+
+  const refund = db
+    .prepare(
+      "SELECT id, amount_vnd, net_amount_vnd, type FROM transactions WHERE id = ? AND user_id = ?"
+    )
+    .get(params.refundTxId, params.userId) as
+    | { id: string; amount_vnd: number; net_amount_vnd: number; type: string }
+    | undefined;
+
+  if (!expense || expense.type !== 'EXPENSE') {
+    throw new Error('Khoản chi gốc không tồn tại hoặc không phải giao dịch Chi.');
+  }
+  if (!refund || refund.type !== 'INCOME') {
+    throw new Error('Khoản hoàn tiền không tồn tại hoặc không phải giao dịch Thu.');
+  }
+
+  const maxAllocatable = Math.min(expense.net_amount_vnd, refund.net_amount_vnd);
+  const allocated = params.allocatedVnd
+    ? Math.min(Math.round(params.allocatedVnd), expense.amount_vnd, refund.amount_vnd)
+    : maxAllocatable > 0
+      ? maxAllocatable
+      : Math.min(expense.amount_vnd, refund.amount_vnd);
+
+  if (allocated <= 0) {
+    throw new Error('Số tiền khấu trừ chi hộ phải lớn hơn 0đ.');
+  }
+
+  const linkId = generateId('rl');
+  const runLink = db.transaction(() => {
+    db.prepare(
+      `INSERT INTO reimbursement_links (id, user_id, expense_tx_id, refund_tx_id, allocated_vnd, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(expense_tx_id, refund_tx_id) DO UPDATE SET allocated_vnd = excluded.allocated_vnd`
+    ).run(linkId, params.userId, expense.id, refund.id, allocated, new Date().toISOString());
+
+    recalculateReimbursementNetAmounts(db, params.userId, expense.id, refund.id);
+  });
+
+  runLink();
+
+  const updatedExpense = db
+    .prepare('SELECT net_amount_vnd FROM transactions WHERE id = ?')
+    .get(expense.id) as { net_amount_vnd: number };
+  const updatedRefund = db
+    .prepare('SELECT net_amount_vnd FROM transactions WHERE id = ?')
+    .get(refund.id) as { net_amount_vnd: number };
+
+  return {
+    linkId,
+    allocatedVnd: allocated,
+    expenseNetVnd: updatedExpense.net_amount_vnd,
+    refundNetVnd: updatedRefund.net_amount_vnd,
+  };
+}
+
+export function unlinkReimbursement(
+  db: DbInstance,
+  userId: string,
+  linkId: string
+): void {
+  const link = db
+    .prepare(
+      'SELECT id, expense_tx_id, refund_tx_id FROM reimbursement_links WHERE id = ? AND user_id = ?'
+    )
+    .get(linkId, userId) as
+    | { id: string; expense_tx_id: string; refund_tx_id: string }
+    | undefined;
+
+  if (!link) {
+    throw new Error('Không tìm thấy liên kết hoàn tiền.');
+  }
+
+  const runUnlink = db.transaction(() => {
+    db.prepare('DELETE FROM reimbursement_links WHERE id = ? AND user_id = ?').run(linkId, userId);
+    recalculateReimbursementNetAmounts(db, userId, link.expense_tx_id, link.refund_tx_id);
+  });
+
+  runUnlink();
+}
+
+export function markTransactionAsInternalTransfer(
+  db: DbInstance,
+  userId: string,
+  txId: string,
+  counterAccountId?: string
+): void {
+  const tx = db
+    .prepare('SELECT * FROM transactions WHERE id = ? AND user_id = ?')
+    .get(txId, userId) as
+    | {
+        id: string;
+        workspace_id: string;
+        account_id: string;
+        type: 'EXPENSE' | 'INCOME' | 'TRANSFER';
+        amount_vnd: number;
+        occurred_at: string;
+      }
+    | undefined;
+
+  if (!tx) {
+    throw new Error('Không tìm thấy giao dịch.');
+  }
+
+  const pairId = generateId('pair');
+  const runConvert = db.transaction(() => {
+    db.prepare(
+      `UPDATE transactions
+       SET type = 'TRANSFER',
+           net_amount_vnd = 0,
+           category_id = NULL,
+           transfer_pair_id = COALESCE(transfer_pair_id, ?),
+           review_status = 'CONFIRMED',
+           confidence = 1.0
+       WHERE id = ? AND user_id = ?`
+    ).run(pairId, txId, userId);
+
+    // Optional: create mirror leg on destination wallet if specified by user
+    if (counterAccountId && counterAccountId !== tx.account_id && tx.type !== 'TRANSFER') {
+      const counterAcc = db
+        .prepare('SELECT id, workspace_id, name FROM accounts WHERE id = ? AND user_id = ?')
+        .get(counterAccountId, userId) as
+        | { id: string; workspace_id: string; name: string }
+        | undefined;
+      if (counterAcc) {
+        const delta = tx.type === 'EXPENSE' ? tx.amount_vnd : -tx.amount_vnd;
+        db.prepare('UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ?').run(
+          delta,
+          counterAcc.id
+        );
+        db.prepare(
+          `INSERT INTO transactions (
+            id, user_id, workspace_id, account_id, category_id, type,
+            amount_vnd, net_amount_vnd, counterparty, counterparty_account, note,
+            raw_source_text, source, confidence, review_status, transfer_pair_id,
+            is_reimbursable, expected_self_share_vnd, occurred_at, dedup_hash, created_at
+          ) VALUES (?, ?, ?, ?, NULL, 'TRANSFER', ?, 0, NULL, NULL, ?, NULL, 'MANUAL', 1.0, 'CONFIRMED', ?, 0, NULL, ?, NULL, ?)`
+        ).run(
+          generateId('tx'),
+          userId,
+          counterAcc.workspace_id,
+          counterAcc.id,
+          tx.amount_vnd,
+          `Đối ứng chuyển ví nội bộ`,
+          pairId,
+          tx.occurred_at,
+          new Date().toISOString()
+        );
+      }
+    }
+  });
+
+  runConvert();
+}
