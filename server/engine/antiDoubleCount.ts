@@ -95,11 +95,31 @@ function resolveAccountAndWorkspace(
     }
   }
 
-  // 2. Institution match within requested workspace (or default workspace)
+  // 1b. Last-4 account hint match (covers custom user-added banks like BIDV/VPBank where institution_id wasn't pre-filled)
+  if (input.accountHint && input.accountHint.length >= 4) {
+    const hintOnly = allAccounts.find(
+      (a) =>
+        a.account_number_hint &&
+        a.account_number_hint.length >= 4 &&
+        input.accountHint!.endsWith(a.account_number_hint)
+    );
+    if (hintOnly) {
+      return {
+        accountId: hintOnly.id,
+        workspaceId: hintOnly.workspace_id,
+        accountName: hintOnly.name,
+      };
+    }
+  }
+
+  // 2. Institution match (or account name containing the bank/wallet keyword)
   if (input.institutionId) {
+    const instLower = input.institutionId.toLowerCase();
     const instMatch =
       pool.find((a) => a.institution_id === input.institutionId) ??
-      allAccounts.find((a) => a.institution_id === input.institutionId);
+      allAccounts.find((a) => a.institution_id === input.institutionId) ??
+      pool.find((a) => a.name.toLowerCase().includes(instLower)) ??
+      allAccounts.find((a) => a.name.toLowerCase().includes(instLower));
     if (instMatch) {
       return {
         accountId: instMatch.id,
