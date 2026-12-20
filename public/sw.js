@@ -1,4 +1,4 @@
-const CACHE_NAME = 'so-thu-chi-shell-v2';
+const CACHE_NAME = 'so-thu-chi-shell-v3';
 const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

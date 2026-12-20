@@ -158,4 +158,76 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(dashFinal.body.summary.totalDebtReceivableVnd).toBe(1000000);
     expect(dashFinal.body.summary.totalDebtPayableVnd).toBe(13000000);
   });
+
+  it('creates, updates, and deletes wallets while preventing deletion of the last wallet in a workspace', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'wallet@friends.vn',
+      password: 'password123',
+      displayName: 'Wallet User',
+      withSampleData: false,
+    });
+    expect(reg.status).toBe(201);
+    const token = reg.body.token as string;
+    const wsId = reg.body.user.workspaces[0].id as string;
+
+    // Create a custom bank wallet
+    const createRes = await request(app)
+      .post('/api/finance/accounts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        name: 'MB Bank Lương',
+        kind: 'BANK',
+        balanceVnd: 15000000,
+        accountNumberHint: '9988',
+      });
+    expect(createRes.status).toBe(201);
+    const newId = createRes.body.account.id as string;
+
+    // Edit its balance to 1,000,000,000đ
+    const patchRes = await request(app)
+      .patch(`/api/finance/accounts/${newId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ balanceVnd: 1000000000, name: 'MB Bank Chính' });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.account.balance_vnd).toBe(1000000000);
+    expect(patchRes.body.account.name).toBe('MB Bank Chính');
+
+    // Delete the newly added wallet (succeeds since other wallets exist in workspace)
+    const delRes = await request(app)
+      .delete(`/api/finance/accounts/${newId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.ok).toBe(true);
+
+    // Delete all remaining wallets until only 1 is left, then verify last wallet cannot be deleted
+    const boot = await request(app)
+      .get('/api/finance/bootstrap')
+      .set('Authorization', `Bearer ${token}`);
+    const wsAccounts = (boot.body.accounts as Array<{ id: string; workspace_id: string }>).filter(
+      (a) => a.workspace_id === wsId
+    );
+    for (let i = 0; i < wsAccounts.length - 1; i++) {
+      const r = await request(app)
+        .delete(`/api/finance/accounts/${wsAccounts[i].id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(r.status).toBe(200);
+    }
+    const lastId = wsAccounts[wsAccounts.length - 1].id;
+    const delLast = await request(app)
+      .delete(`/api/finance/accounts/${lastId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delLast.status).toBe(400);
+  });
+
+  it('formats million and billion VND inputs with thousand-separator commas cleanly', async () => {
+    const { formatMoneyCommas, parseMoneyDigits } = await import('../src/lib/moneyFormat.ts');
+    expect(formatMoneyCommas('0')).toBe('0');
+    expect(formatMoneyCommas('05000000')).toBe('5,000,000');
+    expect(formatMoneyCommas('1000000')).toBe('1,000,000');
+    expect(formatMoneyCommas('1000000000')).toBe('1,000,000,000');
+    expect(parseMoneyDigits('1,000,000,000')).toBe(1000000000);
+    expect(parseMoneyDigits('450,000')).toBe(450000);
+  });
 });

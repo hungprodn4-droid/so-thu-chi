@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { MoneyInput } from '../components/MoneyInput.tsx';
 import { apiFetch, formatVnd } from '../lib/api.ts';
 import type { Account, DebtItem, SafeToSpendSummary } from '../types.ts';
 
@@ -511,14 +512,11 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                 onChange={(e) => setTitle(e.target.value)}
                 required
               />
-              <input
-                className="text-input num"
-                type="number"
-                min={1000}
-                step={100000}
-                placeholder="Tổng số tiền (VND)"
+              <MoneyInput
+                placeholder="Tổng số tiền (VD: 15,000,000)"
                 value={totalStr}
-                onChange={(e) => setTotalStr(e.target.value)}
+                onValueChange={setTotalStr}
+                style={{ fontSize: 16, fontWeight: 700 }}
                 required
               />
               {kind === 'INSTALLMENT' ? (
@@ -575,13 +573,10 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                 </span>
                 <button type="button" onClick={() => setPayingDebt(null)}>✕</button>
               </div>
-              <input
-                className="text-input num"
-                type="number"
-                min={1000}
-                step={10000}
+              <MoneyInput
                 value={payAmountStr}
-                onChange={(e) => setPayAmountStr(e.target.value)}
+                onValueChange={setPayAmountStr}
+                style={{ fontSize: 17, fontWeight: 700 }}
                 required
               />
               <select
@@ -613,13 +608,10 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
               <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
                 Khoản trả sao kê được tính là <strong>Chuyển ví nội bộ (0đ chi tiêu)</strong> để tuyệt đối không tính trùng với lúc bạn quẹt thẻ.
               </p>
-              <input
-                className="text-input num"
-                type="number"
-                min={1000}
-                step={10000}
+              <MoneyInput
                 value={payAmountStr}
-                onChange={(e) => setPayAmountStr(e.target.value)}
+                onValueChange={setPayAmountStr}
+                style={{ fontSize: 17, fontWeight: 700 }}
                 required
               />
               <select

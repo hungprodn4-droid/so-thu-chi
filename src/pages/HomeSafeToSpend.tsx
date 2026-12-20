@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Mic, MicOff } from 'lucide-react';
+import { MoneyInput } from '../components/MoneyInput.tsx';
 import {
   apiFetch,
   enqueueOfflineQuickAdd,
@@ -657,13 +658,10 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   </button>
                 </div>
 
-                <input
-                  className="text-input num"
-                  type="number"
-                  step={1000}
-                  placeholder="Nhập số tiền (VD: 45000)"
+                <MoneyInput
+                  placeholder="Nhập số tiền (VD: 1,000,000)"
                   value={manualAmount}
-                  onChange={(e) => setManualAmount(e.target.value)}
+                  onValueChange={setManualAmount}
                   style={{ fontSize: 17, fontWeight: 700 }}
                 />
 
@@ -908,13 +906,11 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                           ? 'Dư nợ hiện tại trên thẻ (VND, nhập 0 nếu chưa nợ)'
                           : 'Số dư thực tế hiện có (VND)'}
                       </label>
-                      <input
+                      <MoneyInput
                         id="edit-wallet-balance-input"
-                        className="text-input num"
-                        type="number"
-                        step={1000}
+                        placeholder="VD: 12,500,000"
                         value={editAccBalance}
-                        onChange={(e) => setEditAccBalance(e.target.value)}
+                        onValueChange={setEditAccBalance}
                         style={{ fontSize: 17, fontWeight: 700 }}
                         required
                       />
@@ -934,12 +930,10 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       {editingAccount.kind === 'CREDIT' && (
                         <div>
                           <label className="field-label">Hạn mức thẻ (VND)</label>
-                          <input
-                            className="text-input num"
-                            type="number"
-                            step={1000000}
+                          <MoneyInput
+                            placeholder="VD: 30,000,000"
                             value={editAccLimit}
-                            onChange={(e) => setEditAccLimit(e.target.value)}
+                            onValueChange={setEditAccLimit}
                           />
                         </div>
                       )}
@@ -956,6 +950,33 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         Lưu số dư
                       </button>
                     </div>
+                    {wsAccounts.length > 1 && (
+                      <button
+                        id="delete-wallet-btn"
+                        type="button"
+                        className="secondary-btn"
+                        style={{
+                          width: '100%',
+                          background: 'var(--coral-100)',
+                          color: 'var(--coral-700)',
+                        }}
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`/api/finance/accounts/${editingAccount.id}`, {
+                              method: 'DELETE',
+                            });
+                            const deletedName = editingAccount.name;
+                            setEditingAccount(null);
+                            await onRefresh();
+                            onNotify(`Đã xóa ví "${deletedName}"!`);
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Không thể xóa ví.');
+                          }
+                        }}
+                      >
+                        🗑️ Xóa ví "{editingAccount.name}"
+                      </button>
+                    )}
                   </form>
                 ) : addingAccount ? (
                   <form
@@ -1002,17 +1023,15 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       onChange={(e) => setNewAccName(e.target.value)}
                       required
                     />
-                    <input
-                      className="text-input num"
-                      type="number"
-                      step={10000}
+                    <MoneyInput
                       placeholder={
                         newAccKind === 'CREDIT'
-                          ? 'Dư nợ hiện tại trên thẻ (VND, mặc định 0)'
-                          : 'Số dư ban đầu hiện có (VND)'
+                          ? 'Dư nợ hiện tại trên thẻ (VD: 1,500,000)'
+                          : 'Số dư ban đầu (VD: 10,000,000)'
                       }
                       value={newAccBalance}
-                      onChange={(e) => setNewAccBalance(e.target.value)}
+                      onValueChange={setNewAccBalance}
+                      style={{ fontSize: 16, fontWeight: 700 }}
                     />
                     <input
                       className="text-input num"
@@ -1053,7 +1072,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                                   : 'Ngân hàng'}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <strong
                             className="num"
                             style={{
@@ -1107,13 +1126,11 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       Sổ đang ghi còn <strong>{formatVnd(cashAccount.balance_vnd)}</strong>. Nhập số
                       tiền thực tế bạn đếm trong bóp (phần hụt tự đưa vào <em>Chi vặt</em>):
                     </p>
-                    <input
-                      className="text-input num"
-                      type="number"
-                      min={0}
-                      step={1000}
+                    <MoneyInput
+                      placeholder="VD: 500,000"
                       value={actualCashStr}
-                      onChange={(e) => setActualCashStr(e.target.value)}
+                      onValueChange={setActualCashStr}
+                      style={{ fontSize: 17, fontWeight: 700 }}
                     />
                     <button type="submit" className="primary-btn">
                       Cập nhật số dư thực tế

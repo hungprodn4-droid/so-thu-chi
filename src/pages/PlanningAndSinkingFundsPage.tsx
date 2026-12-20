@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { MoneyInput, formatMoneyCommas } from '../components/MoneyInput.tsx';
 import { apiFetch, formatVnd } from '../lib/api.ts';
 import type {
   AutoRule,
@@ -140,14 +141,12 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
           <span>Thu nhập chuẩn mỗi tháng ({workspace.name})</span>
         </div>
         <form style={{ display: 'flex', gap: 8 }} onSubmit={handleSaveIncome}>
-          <input
+          <MoneyInput
             id="monthly-income-input"
-            className="text-input num"
-            type="number"
-            min={0}
-            step={100000}
+            placeholder="VD: 22,000,000"
             value={incomeStr}
-            onChange={(e) => setIncomeStr(e.target.value)}
+            onValueChange={setIncomeStr}
+            style={{ fontWeight: 700 }}
           />
           <button id="save-income-btn" type="submit" className="primary-btn">
             Lưu
@@ -254,15 +253,11 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
           />
 
           <div style={{ display: 'grid', gridTemplateColumns: kind === 'SINKING_FUND' ? '2fr 1fr' : '1fr', gap: 8 }}>
-            <input
+            <MoneyInput
               id="commitment-amount-input"
-              className="text-input num"
-              type="number"
-              min={10000}
-              step={50000}
-              placeholder={kind === 'SINKING_FUND' ? 'Tổng số tiền cần (VND)' : 'Số tiền mỗi tháng (VND)'}
+              placeholder={kind === 'SINKING_FUND' ? 'Tổng số tiền (VD: 12,000,000)' : 'Mỗi tháng (VD: 4,500,000)'}
               value={targetStr}
-              onChange={(e) => setTargetStr(e.target.value)}
+              onValueChange={setTargetStr}
               required
             />
             {kind === 'SINKING_FUND' && (
@@ -309,11 +304,13 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
               <span style={{ fontSize: 13.5, fontWeight: 500, flex: 1 }}>{cat.name}</span>
               <input
                 className="text-input num"
-                style={{ width: 145, padding: '7px 10px' }}
-                type="number"
-                min={0}
-                step={100000}
-                defaultValue={cat.monthly_budget_vnd}
+                style={{ width: 155, padding: '7px 10px', textAlign: 'right' }}
+                type="text"
+                inputMode="numeric"
+                defaultValue={formatMoneyCommas(cat.monthly_budget_vnd)}
+                onChange={(e) => {
+                  e.target.value = formatMoneyCommas(e.target.value);
+                }}
                 onBlur={(e) => void handleBudgetUpdate(cat.id, e.target.value)}
               />
             </div>

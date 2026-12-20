@@ -6,6 +6,7 @@ import {
   Unlink,
   Wallet,
 } from 'lucide-react';
+import { MoneyInput } from '../components/MoneyInput.tsx';
 import {
   apiFetch,
   formatShortDateTime,
@@ -246,15 +247,11 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
             style={{ display: 'flex', gap: 8 }}
             onSubmit={handleQuickReconcile}
           >
-            <input
+            <MoneyInput
               id="reconcile-cash-input"
-              className="text-input num"
-              type="number"
-              min={0}
-              step={1000}
               value={actualCashStr}
-              onChange={(e) => setActualCashStr(e.target.value)}
-              placeholder="Số tiền mặt thực còn trong bóp (VND)"
+              onValueChange={setActualCashStr}
+              placeholder="VD: 500,000"
             />
             <button
               id="reconcile-cash-btn"
