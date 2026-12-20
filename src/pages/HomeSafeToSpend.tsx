@@ -87,10 +87,22 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const [manualAccId, setManualAccId] = useState('');
   const [manualReimb, setManualReimb] = useState(false);
 
-  // Cash Reconcile state
+  // Cash Reconcile & Wallet Editor state
   const wsAccounts = accounts.filter((a) => a.workspace_id === summary.workspaceId);
   const cashAccount = wsAccounts.find((a) => a.kind === 'CASH');
   const [actualCashStr, setActualCashStr] = useState('');
+
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [editAccName, setEditAccName] = useState('');
+  const [editAccBalance, setEditAccBalance] = useState('');
+  const [editAccHint, setEditAccHint] = useState('');
+  const [editAccLimit, setEditAccLimit] = useState('');
+
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [newAccKind, setNewAccKind] = useState<'BANK' | 'EWALLET' | 'CASH' | 'CREDIT'>('BANK');
+  const [newAccName, setNewAccName] = useState('');
+  const [newAccBalance, setNewAccBalance] = useState('');
+  const [newAccHint, setNewAccHint] = useState('');
 
   useEffect(() => {
     if (initialSharedText) setQuickText(initialSharedText);
@@ -815,19 +827,269 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             {activeSheet === 'WALLETS' && (
               <div className="form-stack">
                 <div className="section-heading">
-                  <span>🏦 Ví & Tài khoản ({summary.workspaceName})</span>
-                  <button type="button" onClick={() => setActiveSheet(null)}>
-                    ✕
-                  </button>
+                  <span>🏦 Ví &amp; Thẻ ({summary.workspaceName})</span>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {!editingAccount && !addingAccount && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingAccount(true);
+                          setNewAccName('');
+                          setNewAccBalance('');
+                          setNewAccHint('');
+                        }}
+                        style={{ color: 'var(--brand-orange)', fontWeight: 700, fontSize: 12.5 }}
+                      >
+                        + Thêm ví
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAccount(null);
+                        setAddingAccount(false);
+                        setActiveSheet(null);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
-                <div className="tx-list">
-                  {wsAccounts.map((a) => (
-                    <div key={a.id} className="tx-item">
-                      <span style={{ fontWeight: 600 }}>{a.name}</span>
-                      <strong className="num">{formatVnd(a.balance_vnd)}</strong>
+
+                {editingAccount ? (
+                  <form
+                    className="form-stack"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const rawNum = Number.parseInt(editAccBalance.replace(/[^\d-]/g, ''), 10);
+                      if (!Number.isFinite(rawNum)) {
+                        onNotify('Số tiền không hợp lệ.');
+                        return;
+                      }
+                      const finalBalance =
+                        editingAccount.kind === 'CREDIT' ? -Math.abs(rawNum) : rawNum;
+                      const limitNum = Number.parseInt(editAccLimit.replace(/[^\d]/g, ''), 10);
+                      try {
+                        await apiFetch(`/api/finance/accounts/${editingAccount.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({
+                            name: editAccName.trim() || editingAccount.name,
+                            balanceVnd: finalBalance,
+                            accountNumberHint: editAccHint.trim() || null,
+                            ...(editingAccount.kind === 'CREDIT' && Number.isFinite(limitNum)
+                              ? { creditLimitVnd: limitNum }
+                              : {}),
+                          }),
+                        });
+                        setEditingAccount(null);
+                        await onRefresh();
+                        onNotify(`Đã cập nhật số dư "${editAccName.trim() || editingAccount.name}"!`);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Lỗi cập nhật ví.');
+                      }
+                    }}
+                  >
+                    <div style={{ fontSize: 13, fontWeight: 700 }}>
+                      Sửa ví: {editingAccount.name}
                     </div>
-                  ))}
-                </div>
+                    <div>
+                      <label className="field-label">Tên ví / Ngân hàng</label>
+                      <input
+                        className="text-input"
+                        type="text"
+                        value={editAccName}
+                        onChange={(e) => setEditAccName(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label">
+                        {editingAccount.kind === 'CREDIT'
+                          ? 'Dư nợ hiện tại trên thẻ (VND, nhập 0 nếu chưa nợ)'
+                          : 'Số dư thực tế hiện có (VND)'}
+                      </label>
+                      <input
+                        id="edit-wallet-balance-input"
+                        className="text-input num"
+                        type="number"
+                        step={1000}
+                        value={editAccBalance}
+                        onChange={(e) => setEditAccBalance(e.target.value)}
+                        style={{ fontSize: 17, fontWeight: 700 }}
+                        required
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: editingAccount.kind === 'CREDIT' ? '1fr 1fr' : '1fr', gap: 8 }}>
+                      <div>
+                        <label className="field-label">4 số cuối STK / Thẻ (tùy chọn)</label>
+                        <input
+                          className="text-input num"
+                          type="text"
+                          maxLength={8}
+                          placeholder="VD: 4567"
+                          value={editAccHint}
+                          onChange={(e) => setEditAccHint(e.target.value)}
+                        />
+                      </div>
+                      {editingAccount.kind === 'CREDIT' && (
+                        <div>
+                          <label className="field-label">Hạn mức thẻ (VND)</label>
+                          <input
+                            className="text-input num"
+                            type="number"
+                            step={1000000}
+                            value={editAccLimit}
+                            onChange={(e) => setEditAccLimit(e.target.value)}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => setEditingAccount(null)}
+                      >
+                        Quay lại
+                      </button>
+                      <button id="save-wallet-balance-btn" type="submit" className="primary-btn">
+                        Lưu số dư
+                      </button>
+                    </div>
+                  </form>
+                ) : addingAccount ? (
+                  <form
+                    className="form-stack"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const rawNum = Number.parseInt(newAccBalance.replace(/[^\d]/g, ''), 10) || 0;
+                      const finalBalance = newAccKind === 'CREDIT' ? -Math.abs(rawNum) : rawNum;
+                      try {
+                        await apiFetch('/api/finance/accounts', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            workspaceId: summary.workspaceId,
+                            name: newAccName.trim(),
+                            kind: newAccKind,
+                            accountNumberHint: newAccHint.trim() || undefined,
+                            balanceVnd: finalBalance,
+                          }),
+                        });
+                        setAddingAccount(false);
+                        await onRefresh();
+                        onNotify(`Đã thêm ví "${newAccName.trim()}"!`);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Lỗi tạo ví.');
+                      }
+                    }}
+                  >
+                    <div style={{ fontSize: 13, fontWeight: 700 }}>+ Thêm Ví / Ngân hàng / Thẻ mới</div>
+                    <select
+                      className="select-input"
+                      value={newAccKind}
+                      onChange={(e) => setNewAccKind(e.target.value as typeof newAccKind)}
+                    >
+                      <option value="BANK">Tài khoản Ngân hàng</option>
+                      <option value="EWALLET">Ví điện tử (MoMo, ZaloPay...)</option>
+                      <option value="CASH">Ví Tiền mặt</option>
+                      <option value="CREDIT">Thẻ tín dụng</option>
+                    </select>
+                    <input
+                      className="text-input"
+                      type="text"
+                      placeholder="Tên (VD: BIDV, ZaloPay, Thẻ VIB...)"
+                      value={newAccName}
+                      onChange={(e) => setNewAccName(e.target.value)}
+                      required
+                    />
+                    <input
+                      className="text-input num"
+                      type="number"
+                      step={10000}
+                      placeholder={
+                        newAccKind === 'CREDIT'
+                          ? 'Dư nợ hiện tại trên thẻ (VND, mặc định 0)'
+                          : 'Số dư ban đầu hiện có (VND)'
+                      }
+                      value={newAccBalance}
+                      onChange={(e) => setNewAccBalance(e.target.value)}
+                    />
+                    <input
+                      className="text-input num"
+                      type="text"
+                      maxLength={8}
+                      placeholder="4 số cuối STK / Thẻ để nhận SMS tự động (tùy chọn)"
+                      value={newAccHint}
+                      onChange={(e) => setNewAccHint(e.target.value)}
+                    />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => setAddingAccount(false)}
+                      >
+                        Hủy
+                      </button>
+                      <button type="submit" className="primary-btn">
+                        Tạo ví
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="tx-list">
+                    {wsAccounts.map((a) => (
+                      <div key={a.id} className="tx-item">
+                        <div className="tx-main">
+                          <div className="tx-title">
+                            {a.name} {a.account_number_hint ? `(*${a.account_number_hint})` : ''}
+                          </div>
+                          <div className="tx-sub">
+                            {a.kind === 'CREDIT'
+                              ? `Thẻ tín dụng • Hạn mức ${formatVnd(a.credit_limit_vnd ?? 30000000)}`
+                              : a.kind === 'EWALLET'
+                                ? 'Ví điện tử'
+                                : a.kind === 'CASH'
+                                  ? 'Tiền mặt'
+                                  : 'Ngân hàng'}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <strong
+                            className="num"
+                            style={{
+                              fontSize: 13.5,
+                              color:
+                                a.kind === 'CREDIT' && a.balance_vnd < 0
+                                  ? 'var(--brand-orange)'
+                                  : undefined,
+                            }}
+                          >
+                            {a.kind === 'CREDIT'
+                              ? a.balance_vnd < 0
+                                ? `Nợ ${formatVnd(-a.balance_vnd)}`
+                                : '0đ nợ'
+                              : formatVnd(a.balance_vnd)}
+                          </strong>
+                          <button
+                            type="button"
+                            className="tx-badge reimb"
+                            onClick={() => {
+                              setEditingAccount(a);
+                              setEditAccName(a.name);
+                              setEditAccBalance(
+                                String(a.kind === 'CREDIT' ? Math.max(0, -a.balance_vnd) : a.balance_vnd)
+                              );
+                              setEditAccHint(a.account_number_hint ?? '');
+                              setEditAccLimit(String(a.credit_limit_vnd ?? 30000000));
+                            }}
+                          >
+                            Sửa
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

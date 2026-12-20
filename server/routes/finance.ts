@@ -157,15 +157,27 @@ financeRouter.patch('/workspaces/:id', (req: AuthedRequest, res) => {
 
 financeRouter.post('/accounts', (req: AuthedRequest, res) => {
   const db = getDb();
-  const { workspaceId, name, kind, institutionId, accountNumberHint, balanceVnd } =
-    req.body as {
-      workspaceId?: string;
-      name?: string;
-      kind?: 'BANK' | 'EWALLET' | 'CASH' | 'CREDIT';
-      institutionId?: string;
-      accountNumberHint?: string;
-      balanceVnd?: number;
-    };
+  const {
+    workspaceId,
+    name,
+    kind,
+    institutionId,
+    accountNumberHint,
+    balanceVnd,
+    creditLimitVnd,
+    statementDay,
+    dueDay,
+  } = req.body as {
+    workspaceId?: string;
+    name?: string;
+    kind?: 'BANK' | 'EWALLET' | 'CASH' | 'CREDIT';
+    institutionId?: string;
+    accountNumberHint?: string;
+    balanceVnd?: number;
+    creditLimitVnd?: number;
+    statementDay?: number | null;
+    dueDay?: number | null;
+  };
 
   if (!workspaceId || !name?.trim()) {
     res.status(400).json({ error: 'Thiếu Workspace hoặc tên ví/tài khoản.' });
@@ -180,24 +192,119 @@ financeRouter.post('/accounts', (req: AuthedRequest, res) => {
     return;
   }
 
+  const resolvedKind = kind ?? 'BANK';
   const id = generateId('acc');
   db.prepare(
-    `INSERT INTO accounts (id, user_id, workspace_id, name, kind, institution_id, account_number_hint, balance_vnd, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO accounts (
+      id, user_id, workspace_id, name, kind, institution_id, account_number_hint,
+      balance_vnd, credit_limit_vnd, statement_day, due_day, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     req.user!.id,
     workspaceId,
     name.trim(),
-    kind ?? 'BANK',
-    institutionId?.trim() || null,
+    resolvedKind,
+    institutionId?.trim() || (resolvedKind === 'CREDIT' ? 'credit_card' : null),
     accountNumberHint?.trim() || null,
     Math.round(balanceVnd ?? 0),
+    Math.max(0, Math.round(creditLimitVnd ?? (resolvedKind === 'CREDIT' ? 30000000 : 0))),
+    statementDay ?? (resolvedKind === 'CREDIT' ? 20 : null),
+    dueDay ?? (resolvedKind === 'CREDIT' ? 5 : null),
     new Date().toISOString()
   );
 
   const account = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id);
   res.status(201).json({ account });
+});
+
+financeRouter.patch('/accounts/:id', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const accId = String(req.params.id);
+  const { name, balanceVnd, accountNumberHint, creditLimitVnd, statementDay, dueDay } =
+    req.body as {
+      name?: string;
+      balanceVnd?: number;
+      accountNumberHint?: string | null;
+      creditLimitVnd?: number;
+      statementDay?: number | null;
+      dueDay?: number | null;
+    };
+
+  const acc = db
+    .prepare('SELECT id FROM accounts WHERE id = ? AND user_id = ?')
+    .get(accId, req.user!.id);
+  if (!acc) {
+    res.status(404).json({ error: 'Không tìm thấy ví/tài khoản.' });
+    return;
+  }
+
+  if (typeof name === 'string' && name.trim()) {
+    db.prepare('UPDATE accounts SET name = ? WHERE id = ? AND user_id = ?').run(
+      name.trim(),
+      accId,
+      req.user!.id
+    );
+  }
+  if (typeof balanceVnd === 'number' && Number.isFinite(balanceVnd)) {
+    db.prepare('UPDATE accounts SET balance_vnd = ? WHERE id = ? AND user_id = ?').run(
+      Math.round(balanceVnd),
+      accId,
+      req.user!.id
+    );
+  }
+  if (accountNumberHint !== undefined) {
+    db.prepare(
+      'UPDATE accounts SET account_number_hint = ? WHERE id = ? AND user_id = ?'
+    ).run(accountNumberHint ? accountNumberHint.trim() : null, accId, req.user!.id);
+  }
+  if (typeof creditLimitVnd === 'number' && creditLimitVnd >= 0) {
+    db.prepare('UPDATE accounts SET credit_limit_vnd = ? WHERE id = ? AND user_id = ?').run(
+      Math.round(creditLimitVnd),
+      accId,
+      req.user!.id
+    );
+  }
+  if (statementDay !== undefined) {
+    db.prepare('UPDATE accounts SET statement_day = ? WHERE id = ? AND user_id = ?').run(
+      statementDay,
+      accId,
+      req.user!.id
+    );
+  }
+  if (dueDay !== undefined) {
+    db.prepare('UPDATE accounts SET due_day = ? WHERE id = ? AND user_id = ?').run(
+      dueDay,
+      accId,
+      req.user!.id
+    );
+  }
+
+  const updated = db.prepare('SELECT * FROM accounts WHERE id = ?').get(accId);
+  res.json({ account: updated });
+});
+
+financeRouter.delete('/accounts/:id', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const accId = String(req.params.id);
+  const acc = db
+    .prepare('SELECT id, workspace_id FROM accounts WHERE id = ? AND user_id = ?')
+    .get(accId, req.user!.id) as { id: string; workspace_id: string } | undefined;
+  if (!acc) {
+    res.status(404).json({ error: 'Không tìm thấy ví/tài khoản.' });
+    return;
+  }
+
+  const countRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM accounts WHERE user_id = ? AND workspace_id = ?')
+    .get(req.user!.id, acc.workspace_id) as { cnt: number };
+  if (countRow.cnt <= 1) {
+    res.status(400).json({ error: 'Mỗi sổ cần giữ lại ít nhất 1 ví/tài khoản.' });
+    return;
+  }
+
+  db.prepare('DELETE FROM accounts WHERE id = ? AND user_id = ?').run(accId, req.user!.id);
+  res.json({ ok: true });
 });
 
 financeRouter.patch('/categories/:id', (req: AuthedRequest, res) => {
