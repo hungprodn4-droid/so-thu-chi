@@ -2,6 +2,10 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  getCloudPersistenceStatus,
+  scheduleCloudBackup,
+} from './db/cloudPersistence.ts';
 import { getDb } from './db/schema.ts';
 import { authRouter } from './routes/auth.ts';
 import { debtsRouter } from './routes/debts.ts';
@@ -26,6 +30,18 @@ export function createApp() {
       next();
     });
   }
+
+  // Trigger debounced cloud snapshot backup after any successful mutating API request
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      res.on('finish', () => {
+        if (res.statusCode < 400) {
+          scheduleCloudBackup();
+        }
+      });
+    }
+    next();
+  });
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const readBuildVersion = () => {
@@ -55,6 +71,7 @@ export function createApp() {
       service: 'spendguard-pwa',
       buildId: ver.buildId,
       builtAt: ver.builtAt,
+      storage: getCloudPersistenceStatus(),
       timestamp: new Date().toISOString(),
     });
   });

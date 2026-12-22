@@ -178,6 +178,47 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   };
 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [storageMode, setStorageMode] = useState<'cloud-postgres' | 'ephemeral-local' | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`/api/health?_t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            storage?: { mode?: 'cloud-postgres' | 'ephemeral-local'; lastSyncedAt?: string | null };
+          } | null
+        ) => {
+          if (d?.storage?.mode) {
+            setStorageMode(d.storage.mode);
+            setLastSyncedAt(d.storage.lastSyncedAt ?? null);
+          }
+        }
+      )
+      .catch(() => {});
+  }, []);
+
+  const handleDownloadJsonBackup = async () => {
+    try {
+      const token = getStoredToken();
+      const resp = await fetch('/api/finance/backup', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
+      });
+      if (!resp.ok) throw new Error('Không thể tải bản sao lưu.');
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `so-thu-chi-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify('Đã tải xong file sao lưu dữ liệu (.json) về máy!');
+    } catch {
+      onNotify('Không thể tải bản sao lưu lúc này.');
+    }
+  };
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
@@ -200,40 +241,77 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
         <div>
           <h1 className="page-h1">Tự động hóa & Tiện ích</h1>
           <p className="page-subtitle">
-            Tự động cập nhật • Webhook • Telegram Bot • Giả lập thông báo
+            Tự động cập nhật • Lưu mây vĩnh viễn • Webhook • Telegram Bot
           </p>
         </div>
       </div>
 
-      {/* Zero-Touch Auto-Update Status & 1-Tap Force Refresh */}
-      <section
-        className="surface-card"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-        }}
-      >
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-            Phiên bản app: <span className="tx-badge num">{APP_BUILD_ID}</span>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
-            Tự động nhận bản mới mỗi khi mở app (dữ liệu luôn giữ nguyên).
-          </div>
-        </div>
-        <button
-          id="force-update-app-btn"
-          type="button"
-          className="secondary-btn"
-          disabled={checkingUpdate}
-          onClick={() => void handleCheckUpdate()}
-          style={{ flexShrink: 0 }}
+      {/* Zero-Touch Auto-Update & Cloud Storage Status */}
+      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
         >
-          <RefreshCw size={14} />
-          {checkingUpdate ? 'Đang tải...' : 'Làm mới app'}
-        </button>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Phiên bản app: <span className="tx-badge num">{APP_BUILD_ID}</span>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+              Tự động nhận bản mới mỗi khi mở app.
+            </div>
+          </div>
+          <button
+            id="force-update-app-btn"
+            type="button"
+            className="secondary-btn"
+            disabled={checkingUpdate}
+            onClick={() => void handleCheckUpdate()}
+            style={{ flexShrink: 0 }}
+          >
+            <RefreshCw size={14} />
+            {checkingUpdate ? 'Đang tải...' : 'Làm mới app'}
+          </button>
+        </div>
+
+        <div
+          style={{
+            borderTop: '1px solid var(--hairline)',
+            paddingTop: 10,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>
+              {storageMode === 'cloud-postgres'
+                ? '☁️ Lưu dữ liệu mây vĩnh viễn: Đang bật'
+                : '💾 Chế độ lưu trữ: Cục bộ (chưa nối DB mây)'}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+              {storageMode === 'cloud-postgres'
+                ? lastSyncedAt
+                  ? `Đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleString('vi-VN')}`
+                  : 'Tự đồng bộ sau mỗi giao dịch — không bao giờ mất khi update.'
+                : 'Dữ liệu có thể bị reset khi Render khởi động lại nếu chưa gắn DATABASE_URL.'}
+            </div>
+          </div>
+          <button
+            id="download-backup-json-btn"
+            type="button"
+            className="secondary-btn"
+            onClick={() => void handleDownloadJsonBackup()}
+            style={{ flexShrink: 0 }}
+          >
+            <Download size={14} />
+            Sao lưu
+          </button>
+        </div>
       </section>
 
       {/* Live Bank Notification Simulator for Instant Verification */}

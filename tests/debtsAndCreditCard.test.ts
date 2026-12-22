@@ -231,13 +231,29 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(parseMoneyDigits('450,000')).toBe(450000);
   });
 
-  it('exposes buildId with no-store Cache-Control on /api/health for zero-touch mobile PWA auto-update', async () => {
+  it('exposes buildId, storage status, and no-store Cache-Control on /api/health plus JSON backup', async () => {
     const app = createApp();
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
     expect(typeof res.body.buildId).toBe('string');
     expect(res.body.buildId.length).toBeGreaterThan(0);
+    expect(res.body.storage.mode).toBe('ephemeral-local');
     expect(res.headers['cache-control']).toContain('no-store');
+
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'backup@friends.vn',
+      password: 'password123',
+      displayName: 'Backup User',
+      withSampleData: false,
+    });
+    const backupRes = await request(app)
+      .get('/api/finance/backup')
+      .set('Authorization', `Bearer ${reg.body.token}`);
+    expect(backupRes.status).toBe(200);
+    const parsed = JSON.parse(backupRes.text);
+    expect(parsed.app).toBe('so-thu-chi');
+    expect(Array.isArray(parsed.workspaces)).toBe(true);
+    expect(Array.isArray(parsed.accounts)).toBe(true);
   });
 });

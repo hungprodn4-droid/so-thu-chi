@@ -6,11 +6,16 @@ export type DbInstance = Database.Database;
 
 let defaultDb: DbInstance | null = null;
 
-export function createDatabase(dbFilePath?: string): DbInstance {
-  const resolvedPath =
+export function getResolvedDbPath(dbFilePath?: string): string {
+  return (
     dbFilePath ??
     process.env.DB_PATH ??
-    path.resolve(process.cwd(), 'data', 'spendguard.db');
+    path.resolve(process.cwd(), 'data', 'spendguard.db')
+  );
+}
+
+export function createDatabase(dbFilePath?: string): DbInstance {
+  const resolvedPath = getResolvedDbPath(dbFilePath);
 
   if (resolvedPath !== ':memory:') {
     fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });

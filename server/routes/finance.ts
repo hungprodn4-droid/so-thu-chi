@@ -1108,3 +1108,32 @@ financeRouter.get('/export.csv', (req: AuthedRequest, res) => {
   );
   res.send(csvWithBom);
 });
+
+financeRouter.get('/backup', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+
+  const payload = {
+    app: 'so-thu-chi',
+    exportedAt: new Date().toISOString(),
+    workspaces: db.prepare('SELECT * FROM workspaces WHERE user_id = ?').all(userId),
+    accounts: db.prepare('SELECT * FROM accounts WHERE user_id = ?').all(userId),
+    categories: db.prepare('SELECT * FROM categories WHERE user_id = ?').all(userId),
+    commitments: db.prepare('SELECT * FROM commitments WHERE user_id = ?').all(userId),
+    autoRules: db.prepare('SELECT * FROM auto_rules WHERE user_id = ?').all(userId),
+    debts: db.prepare('SELECT * FROM debts WHERE user_id = ?').all(userId),
+    transactions: db
+      .prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY occurred_at DESC')
+      .all(userId),
+    reimbursementLinks: db
+      .prepare('SELECT * FROM reimbursement_links WHERE user_id = ?')
+      .all(userId),
+  };
+
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="so-thu-chi-backup-${new Date().toISOString().slice(0, 10)}.json"`
+  );
+  res.send(JSON.stringify(payload, null, 2));
+});
