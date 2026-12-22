@@ -256,4 +256,28 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(Array.isArray(parsed.workspaces)).toBe(true);
     expect(Array.isArray(parsed.accounts)).toBe(true);
   });
+
+  it('ingests default NotifyHook Android JSON payload with ?key= query param and epoch timestamp', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'notifyhook@friends.vn',
+      password: 'password123',
+      displayName: 'NotifyHook User',
+      withSampleData: false,
+    });
+    const webhookKey = reg.body.user.webhookKey as string;
+
+    const res = await request(app)
+      .post(`/api/webhooks/ingest?key=${encodeURIComponent(webhookKey)}`)
+      .send({
+        app: 'com.mbmobile',
+        title: 'Thông báo biến động số dư',
+        text: 'TK 0901234567 -50,000VND luc 14:20. SD: 1,950,000VND. ND: TEST CHUYEN KHOAN',
+        timestamp: Date.now(),
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.transaction.amount_vnd).toBe(50000);
+    expect(res.body.shortReply).toContain('50.000đ');
+  });
 });

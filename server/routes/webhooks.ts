@@ -69,29 +69,65 @@ webhooksRouter.post('/ingest', (req, res) => {
       ? { text: req.body }
       : ((req.body ?? {}) as {
           text?: string;
+          bigText?: string;
+          content?: string;
           body?: string;
           message?: string;
+          textPreview?: string;
           title?: string;
           sender?: string;
+          app?: string;
+          appName?: string;
           package?: string;
           packageName?: string;
-          receivedAt?: string;
+          receivedAt?: string | number;
+          timestamp?: string | number;
           workspaceId?: string;
         });
 
-  const rawText = (body.text ?? body.body ?? body.message ?? '').trim();
+  const rawText = (
+    body.bigText ??
+    body.text ??
+    body.content ??
+    body.body ??
+    body.message ??
+    body.textPreview ??
+    ''
+  ).trim();
   if (!rawText) {
     res.status(400).json({ error: 'Nội dung thông báo (text) trống.' });
     return;
   }
 
+  const normalizeTimestamp = (val?: string | number): string | undefined => {
+    if (val === undefined || val === null || val === '') return undefined;
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const ms = val < 1e12 ? val * 1000 : val;
+      return new Date(ms).toISOString();
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (/^\d{10,13}$/.test(trimmed)) {
+        const num = Number(trimmed);
+        return new Date(num < 1e12 ? num * 1000 : num).toISOString();
+      }
+      const parsed = Date.parse(trimmed);
+      if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+    }
+    return undefined;
+  };
+
+  const normalizedReceivedAt = normalizeTimestamp(body.receivedAt ?? body.timestamp);
+  const resolvedPackage = body.packageName ?? body.package ?? body.app;
+  const resolvedSender = body.sender ?? body.appName ?? body.app;
+
   try {
     const bankParsed = parseBankNotification({
       text: rawText,
       title: body.title,
-      sender: body.sender,
-      packageName: body.packageName ?? body.package,
-      receivedAt: body.receivedAt,
+      sender: resolvedSender,
+      packageName: resolvedPackage,
+      receivedAt: normalizedReceivedAt,
       userId: user.id,
     });
 
@@ -113,7 +149,7 @@ webhooksRouter.post('/ingest', (req, res) => {
         note: bankParsed.note,
         rawSourceText: rawText,
         source: 'WEBHOOK',
-        occurredAt: body.receivedAt,
+        occurredAt: normalizedReceivedAt,
         dedupHash: bankParsed.dedupHash,
       });
     } else {
@@ -135,7 +171,7 @@ webhooksRouter.post('/ingest', (req, res) => {
         note: nlpParsed.note,
         rawSourceText: rawText,
         source: 'WEBHOOK',
-        occurredAt: body.receivedAt,
+        occurredAt: normalizedReceivedAt,
         isReimbursable: nlpParsed.isReimbursable,
         isTransferHint: nlpParsed.isTransferHint,
         isRefundHint: nlpParsed.isRefundHint,
