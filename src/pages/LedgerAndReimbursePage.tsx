@@ -334,6 +334,11 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
                       {tx.net_amount_vnd < tx.amount_vnd && tx.type !== 'TRANSFER' && (
                         <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
                       )}
+                      {typeof tx.balance_after_vnd === 'number' && (
+                        <div style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }} className="num">
+                          Dư ví: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                        </div>
+                      )}
                     </div>
                   </div>
 

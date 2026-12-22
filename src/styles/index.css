@@ -783,3 +783,91 @@ button {
   font-size: 12px;
   word-break: break-all;
 }
+
+/* Monthly Daily Income/Expense Calendar Grid */
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  margin-bottom: 4px;
+}
+
+.cal-weekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  padding: 3px 0;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.cal-cell {
+  min-height: 54px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  overflow: hidden;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.cal-cell.empty {
+  background: transparent;
+  pointer-events: none;
+}
+
+.cal-cell.has-data {
+  background: #ffffff;
+  border-color: var(--hairline);
+}
+
+.cal-cell.today {
+  border-color: rgba(238, 77, 45, 0.55);
+}
+
+.cal-cell.today .cal-day-num {
+  color: var(--brand-orange);
+  font-weight: 800;
+}
+
+.cal-cell.selected {
+  background: var(--brand-orange-soft);
+  border-color: var(--brand-orange);
+}
+
+.cal-day-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--ink-primary);
+}
+
+.cal-amt {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-amt.inc {
+  color: var(--brand-teal);
+}
+
+.cal-amt.exp {
+  color: var(--brand-orange);
+}

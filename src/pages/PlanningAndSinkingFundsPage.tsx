@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { MoneyInput, formatMoneyCommas } from '../components/MoneyInput.tsx';
+import { ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import { MoneyInput } from '../components/MoneyInput.tsx';
 import { apiFetch, formatVnd } from '../lib/api.ts';
 import type {
   AutoRule,
   Category,
   Commitment,
+  SafeToSpendSummary,
   Workspace,
 } from '../types.ts';
 
 interface PlanningAndSinkingFundsPageProps {
   workspace: Workspace;
+  summary: SafeToSpendSummary | null;
   commitments: Commitment[];
   categories: Category[];
   autoRules: AutoRule[];
@@ -18,21 +20,46 @@ interface PlanningAndSinkingFundsPageProps {
   onNotify: (msg: string) => void;
 }
 
+const CAT_EMOJI: Record<string, string> = {
+  food: '🍜',
+  coffee: '☕',
+  transport: '⛽',
+  housing: '🏠',
+  groceries: '🛒',
+  shopping: '🛍️',
+  health: '💊',
+  subscriptions: '📺',
+  social: '🎁',
+  petty_cash: '🪙',
+  other_expense: '🧾',
+  biz_ops: '📦',
+  biz_ads: '📣',
+};
+
 export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPageProps> = ({
   workspace,
+  summary,
   commitments,
   categories,
   autoRules,
   onRefresh,
   onNotify,
 }) => {
-  const [incomeStr, setIncomeStr] = useState(String(workspace.monthly_income_vnd));
+  const [subTab, setSubTab] = useState<'LIMITS' | 'FUNDS'>('LIMITS');
 
-  // New Sinking Fund / Fixed Commitment form
-  const [kind, setKind] = useState<'SINKING_FUND' | 'FIXED_BILL' | 'FIXED_SAVING'>('SINKING_FUND');
+  // Inline edit for a single category limit (eliminates wall of open inputs!)
+  const [editingCat, setEditingCat] = useState<Category | null>(null);
+  const [editCatBudget, setEditCatBudget] = useState('');
+
+  // Clean bottom sheet for adding a Fixed Bill / Sinking Fund
+  const [showAddFund, setShowAddFund] = useState(false);
+  const [kind, setKind] = useState<'FIXED_BILL' | 'SINKING_FUND' | 'FIXED_SAVING'>('FIXED_BILL');
   const [fundName, setFundName] = useState('');
   const [targetStr, setTargetStr] = useState('');
   const [monthsStr, setMonthsStr] = useState('6');
+
+  // Collapsible auto-rules accordion (closed by default so tab stays airy!)
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const wsCommitments = commitments.filter((c) => c.workspace_id === workspace.id);
   const wsExpenseCategories = categories.filter(
@@ -40,20 +67,34 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
   );
   const wsRules = autoRules.filter((r) => r.workspace_id === workspace.id);
 
-  const handleSaveIncome = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = Number.parseInt(incomeStr.replace(/[^\d]/g, ''), 10);
-    if (!Number.isFinite(val) || val < 0) return;
+  const totalBudgetVnd = wsExpenseCategories.reduce(
+    (acc, c) => acc + (c.monthly_budget_vnd || 0),
+    0
+  );
+  const totalFixedMonthlyVnd = wsCommitments.reduce(
+    (acc, c) => acc + (c.monthly_slice_vnd || 0),
+    0
+  );
 
+  // Map burn-rate alerts by categoryId so we show actual % used cleanly when available
+  const alertByCatId = new Map(
+    (summary?.burnRateAlerts ?? []).map((a) => [a.categoryId, a])
+  );
+
+  const handleSaveCategoryBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCat) return;
+    const val = Number.parseInt(editCatBudget.replace(/[^\d]/g, ''), 10) || 0;
     try {
-      await apiFetch(`/api/finance/workspaces/${workspace.id}`, {
+      await apiFetch(`/api/finance/categories/${editingCat.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ monthlyIncomeVnd: val }),
+        body: JSON.stringify({ monthlyBudgetVnd: val }),
       });
+      setEditingCat(null);
       await onRefresh();
-      onNotify(`Đã cập nhật thu nhập tháng: ${formatVnd(val)}.`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Lỗi lưu thu nhập.');
+      onNotify(`Đã lưu hạn mức ${editingCat.name}: ${formatVnd(val)}/tháng.`);
+    } catch {
+      onNotify('Lỗi cập nhật hạn mức.');
     }
   };
 
@@ -62,7 +103,7 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
     const target = Number.parseInt(targetStr.replace(/[^\d]/g, ''), 10);
     const months = Number.parseInt(monthsStr, 10) || 1;
     if (!fundName.trim() || !Number.isFinite(target) || target <= 0) {
-      onNotify('Vui lòng nhập tên quỹ và số tiền hợp lệ.');
+      onNotify('Vui lòng nhập tên khoản và số tiền hợp lệ.');
       return;
     }
 
@@ -82,10 +123,11 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
       });
       setFundName('');
       setTargetStr('');
+      setShowAddFund(false);
       await onRefresh();
-      onNotify(`Đã thêm "${fundName.trim()}" — tự trích ${formatVnd(slice)}/tháng khỏi Safe-to-Spend.`);
+      onNotify(`Đã thêm "${fundName.trim()}" (${formatVnd(slice)}/tháng).`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể tạo quỹ.');
+      onNotify(err instanceof Error ? err.message : 'Không thể tạo khoản mới.');
     }
   };
 
@@ -93,24 +135,9 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
     try {
       await apiFetch(`/api/finance/commitments/${id}`, { method: 'DELETE' });
       await onRefresh();
-      onNotify('Đã xóa khoản trích cố định.');
+      onNotify('Đã xóa khoản cố định.');
     } catch {
       onNotify('Không thể xóa.');
-    }
-  };
-
-  const handleBudgetUpdate = async (catId: string, rawVal: string) => {
-    const val = Number.parseInt(rawVal.replace(/[^\d]/g, ''), 10);
-    if (!Number.isFinite(val) || val < 0) return;
-    try {
-      await apiFetch(`/api/finance/categories/${catId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ monthlyBudgetVnd: val }),
-      });
-      await onRefresh();
-      onNotify('Đã cập nhật mức trần cảnh báo Burn Rate.');
-    } catch {
-      onNotify('Lỗi cập nhật trần hạng mục.');
     }
   };
 
@@ -118,239 +145,373 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
     try {
       await apiFetch(`/api/finance/rules/${ruleId}`, { method: 'DELETE' });
       await onRefresh();
-      onNotify('Đã xóa quy tắc tự học.');
+      onNotify('Đã xóa quy tắc tự nhớ.');
     } catch {
       onNotify('Không thể xóa quy tắc.');
     }
   };
 
   return (
-    <>
-      <div className="page-title-row">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Clean Summary Banner */}
+      <section
+        className="surface-card"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 10,
+          marginBottom: 0,
+        }}
+      >
         <div>
-          <h1 className="page-h1">Quỹ chìm & Phòng thủ chủ động</h1>
-          <p className="page-subtitle">
-            Khóa tiền tiết kiệm, hóa đơn và quỹ chìm ngay đầu tháng trước khi tiêu
-          </p>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Tổng hạn mức tháng</div>
+          <div className="num" style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+            {formatVnd(totalBudgetVnd)}
+          </div>
         </div>
+        <div style={{ borderLeft: '1px solid var(--hairline)', paddingLeft: 12 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Khoản cố định / Quỹ</div>
+          <div
+            className="num"
+            style={{ fontSize: 16, fontWeight: 800, color: 'var(--brand-orange)', marginTop: 2 }}
+          >
+            {formatVnd(totalFixedMonthlyVnd)}
+            <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-secondary)' }}>/tháng</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Clean 2-Tab Switcher (Zero scrolling overload!) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 6,
+          background: 'var(--bg-surface)',
+          padding: 4,
+          borderRadius: 12,
+          border: '1px solid var(--hairline)',
+        }}
+      >
+        <button
+          id="budget-subtab-limits"
+          type="button"
+          className={subTab === 'LIMITS' ? 'primary-btn' : 'secondary-btn'}
+          style={{ height: 36, borderRadius: 9, fontSize: 13 }}
+          onClick={() => setSubTab('LIMITS')}
+        >
+          🎯 Hạn mức chi ({wsExpenseCategories.length})
+        </button>
+        <button
+          id="budget-subtab-funds"
+          type="button"
+          className={subTab === 'FUNDS' ? 'primary-btn' : 'secondary-btn'}
+          style={{ height: 36, borderRadius: 9, fontSize: 13 }}
+          onClick={() => setSubTab('FUNDS')}
+        >
+          🏦 Hóa đơn &amp; Quỹ ({wsCommitments.length})
+        </button>
       </div>
 
-      {/* Monthly Income */}
-      <section className="surface-card">
-        <div className="section-heading">
-          <span>Thu nhập chuẩn mỗi tháng ({workspace.name})</span>
-        </div>
-        <form style={{ display: 'flex', gap: 8 }} onSubmit={handleSaveIncome}>
-          <MoneyInput
-            id="monthly-income-input"
-            placeholder="VD: 22,000,000"
-            value={incomeStr}
-            onValueChange={setIncomeStr}
-            style={{ fontWeight: 700 }}
-          />
-          <button id="save-income-btn" type="submit" className="primary-btn">
-            Lưu
-          </button>
-        </form>
-      </section>
-
-      {/* Sinking Funds, Fixed Savings & Fixed Bills */}
-      <section className="surface-card">
-        <div className="section-heading">
-          <span>Quỹ chìm (Sinking Funds) & Khoản cố định</span>
-        </div>
-        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-          Các khoản bảo dưỡng xe, đóng thuế, đám cưới, tiền nhà được chia nhỏ và trừ ảo ngay khỏi
-          Safe-to-Spend để cuối năm không bao giờ bị "thủng ví":
-        </p>
-
-        <div className="tx-list" style={{ marginBottom: 14 }}>
-          {wsCommitments.map((c) => {
-            const pct =
-              c.target_amount_vnd > 0
-                ? Math.min(100, Math.round((c.accumulated_vnd / c.target_amount_vnd) * 100))
-                : 100;
-            const kindLabel =
-              c.kind === 'SINKING_FUND'
-                ? 'Quỹ chìm'
-                : c.kind === 'FIXED_SAVING'
-                  ? 'Tiết kiệm cố định'
-                  : 'Hóa đơn cố định';
-            return (
-              <div key={c.id} className="tx-item" style={{ flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-                  <div>
-                    <div className="tx-title">{c.name}</div>
-                    <div className="tx-sub">
-                      <span className="tx-badge">{kindLabel}</span>
-                      <span>
-                        Trừ ảo: <strong className="num">{formatVnd(c.monthly_slice_vnd)}/tháng</strong>
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="tx-badge"
-                    onClick={() => void handleDeleteCommitment(c.id)}
-                    aria-label="Xóa quỹ"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-
-                {c.kind === 'SINKING_FUND' && (
-                  <div style={{ width: '100%' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 11.5,
-                        color: 'var(--ink-secondary)',
-                      }}
-                    >
-                      <span>Đã tích lũy: {formatVnd(c.accumulated_vnd)}</span>
-                      <span>Mục tiêu: {formatVnd(c.target_amount_vnd)} ({pct}%)</span>
-                    </div>
-                    <div className="progress-track">
-                      <div className="progress-fill" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Add new Sinking Fund / Bill */}
-        <form
-          className="form-stack"
-          style={{
-            paddingTop: 12,
-            borderTop: '1px solid var(--hairline)',
-          }}
-          onSubmit={handleCreateCommitment}
-        >
-          <div style={{ fontWeight: 600, fontSize: 13 }}>+ Thêm Quỹ chìm / Hóa đơn cố định mới</div>
-          <select
-            id="commitment-kind-select"
-            className="select-input"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as typeof kind)}
-          >
-            <option value="SINKING_FUND">Quỹ chìm chia nhỏ theo tháng (Bảo dưỡng xe, Tết, Thuế...)</option>
-            <option value="FIXED_BILL">Hóa đơn cố định hàng tháng (Tiền nhà, Học phí, Internet...)</option>
-            <option value="FIXED_SAVING">Tiết kiệm cố định đầu tháng</option>
-          </select>
-
-          <input
-            id="commitment-name-input"
-            className="text-input"
-            type="text"
-            placeholder="Tên khoản (VD: Đổi lốp xe & Bảo dưỡng định kỳ)"
-            value={fundName}
-            onChange={(e) => setFundName(e.target.value)}
-            required
-          />
-
-          <div style={{ display: 'grid', gridTemplateColumns: kind === 'SINKING_FUND' ? '2fr 1fr' : '1fr', gap: 8 }}>
-            <MoneyInput
-              id="commitment-amount-input"
-              placeholder={kind === 'SINKING_FUND' ? 'Tổng số tiền (VD: 12,000,000)' : 'Mỗi tháng (VD: 4,500,000)'}
-              value={targetStr}
-              onValueChange={setTargetStr}
-              required
-            />
-            {kind === 'SINKING_FUND' && (
-              <input
-                id="commitment-months-input"
-                className="text-input num"
-                type="number"
-                min={1}
-                max={60}
-                placeholder="Số tháng"
-                value={monthsStr}
-                onChange={(e) => setMonthsStr(e.target.value)}
-              />
-            )}
+      {/* Sub-tab 1: Clean Category Limits List */}
+      {subTab === 'LIMITS' && (
+        <section className="surface-card" style={{ marginBottom: 0 }}>
+          <div className="section-heading" style={{ marginBottom: 6 }}>
+            <span>Hạn mức từng hạng mục</span>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Chạm để đặt mức trần</span>
           </div>
 
-          <button id="add-commitment-btn" type="submit" className="secondary-btn">
-            <Plus size={15} />
-            Thêm vào công thức bảo vệ Safe-to-Spend
-          </button>
-        </form>
-      </section>
+          <div className="tx-list">
+            {wsExpenseCategories.map((cat) => {
+              const alert = alertByCatId.get(cat.id);
+              const pct = alert ? Math.min(100, alert.spentPercent) : 0;
+              return (
+                <div key={cat.id} className="tx-item" style={{ flexDirection: 'column', gap: 6 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      width: '100%',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <div className="tx-avatar">{CAT_EMOJI[cat.slug] ?? '🧾'}</div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="tx-title">{cat.name}</div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }} className="num">
+                          {cat.monthly_budget_vnd > 0
+                            ? `Trần: ${formatVnd(cat.monthly_budget_vnd)}/tháng`
+                            : 'Chưa đặt hạn mức'}
+                        </div>
+                      </div>
+                    </div>
 
-      {/* Burn Rate Category Ceilings */}
-      <section className="surface-card">
-        <div className="section-heading">
-          <span>Trần cảnh báo tốc độ đốt tiền (Burn Rate)</span>
-        </div>
-        <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-          Nếu tốc độ tiêu vượt quá tiến độ ngày trong tháng (VD mùng 10 đã tiêu 60%), app sẽ lập tức
-          báo động ở màn hình chính:
-        </p>
-        <div className="form-stack">
-          {wsExpenseCategories.map((cat) => (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      style={{ height: 30, padding: '0 10px', fontSize: 12, flexShrink: 0 }}
+                      onClick={() => {
+                        setEditingCat(cat);
+                        setEditCatBudget(
+                          cat.monthly_budget_vnd > 0 ? String(cat.monthly_budget_vnd) : ''
+                        );
+                      }}
+                    >
+                      <Pencil size={12} /> Sửa
+                    </button>
+                  </div>
+
+                  {alert && (
+                    <div style={{ width: '100%' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          fontSize: 11.5,
+                          color:
+                            alert.severity === 'OVER'
+                              ? 'var(--coral-700)'
+                              : 'var(--amber-700)',
+                          fontWeight: 600,
+                          marginBottom: 3,
+                        }}
+                      >
+                        <span>Đã chi: {formatVnd(alert.spentVnd)}</span>
+                        <span>{alert.spentPercent}% hạn mức</span>
+                      </div>
+                      <div className="progress-track" style={{ height: 5 }}>
+                        <div
+                          className="progress-fill"
+                          style={{
+                            width: `${pct}%`,
+                            background:
+                              alert.severity === 'OVER'
+                                ? 'var(--coral-700)'
+                                : 'var(--brand-orange)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Sub-tab 2: Clean Fixed Bills & Sinking Funds List */}
+      {subTab === 'FUNDS' && (
+        <section className="surface-card" style={{ marginBottom: 0 }}>
+          <div className="section-heading" style={{ marginBottom: 8 }}>
+            <span>Hóa đơn cố định &amp; Quỹ tiết kiệm</span>
+            <button
+              id="open-add-commitment-btn"
+              type="button"
+              className="primary-btn"
+              style={{ height: 32, padding: '0 12px', fontSize: 12.5 }}
+              onClick={() => setShowAddFund(true)}
+            >
+              <Plus size={14} /> Thêm
+            </button>
+          </div>
+
+          {wsCommitments.length === 0 ? (
             <div
-              key={cat.id}
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
+                textAlign: 'center',
+                padding: '24px 12px',
+                fontSize: 13,
+                color: 'var(--ink-secondary)',
               }}
             >
-              <span style={{ fontSize: 13.5, fontWeight: 500, flex: 1 }}>{cat.name}</span>
-              <input
-                className="text-input num"
-                style={{ width: 155, padding: '7px 10px', textAlign: 'right' }}
-                type="text"
-                inputMode="numeric"
-                defaultValue={formatMoneyCommas(cat.monthly_budget_vnd)}
-                onChange={(e) => {
-                  e.target.value = formatMoneyCommas(e.target.value);
-                }}
-                onBlur={(e) => void handleBudgetUpdate(cat.id, e.target.value)}
-              />
+              Chưa có hóa đơn cố định hay quỹ tiết kiệm nào. Bấm <strong>+ Thêm</strong> để tạo!
             </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Personal Auto-Rules Learned */}
-      <section className="surface-card">
-        <div className="section-heading">
-          <span>Quy tắc phân loại tự học (Personal Auto-Rules)</span>
-          <span className="tx-badge">{wsRules.length} luật</span>
-        </div>
-        {wsRules.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-            Chưa có quy tắc riêng. Khi bạn chốt thẻ trong màn hình <strong>Chốt 60s</strong>, app sẽ
-            tự học tên người nhận / từ khóa để tự phân loại từ lần thứ 2!
-          </p>
-        ) : (
-          <div className="tx-list">
-            {wsRules.map((r) => (
-              <div key={r.id} className="tx-item">
-                <div className="tx-main">
-                  <div className="tx-title">
-                    {r.pattern_keyword || `STK: ${r.counterparty_account}`} &rarr; {r.category_name}
+          ) : (
+            <div className="tx-list">
+              {wsCommitments.map((c) => {
+                const kindLabel =
+                  c.kind === 'SINKING_FUND'
+                    ? 'Quỹ tích lũy'
+                    : c.kind === 'FIXED_SAVING'
+                      ? 'Tiết kiệm'
+                      : 'Hóa đơn';
+                const kindEmoji =
+                  c.kind === 'SINKING_FUND' ? '🎯' : c.kind === 'FIXED_SAVING' ? '🐷' : '📄';
+                return (
+                  <div key={c.id} className="tx-item">
+                    <div className="tx-avatar">{kindEmoji}</div>
+                    <div className="tx-main">
+                      <div className="tx-title">{c.name}</div>
+                      <div className="tx-sub">
+                        <span className="tx-badge">{kindLabel}</span>
+                        <span className="num" style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
+                          {formatVnd(c.monthly_slice_vnd)}/tháng
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tx-badge"
+                      onClick={() => void handleDeleteCommitment(c.id)}
+                      aria-label="Xóa khoản cố định"
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
-                  <div className="tx-sub">Đã tự khớp {r.hit_count} lần</div>
-                </div>
-                <button
-                  type="button"
-                  className="tx-badge"
-                  onClick={() => void handleDeleteRule(r.id)}
-                >
-                  <Trash2 size={12} />
-                </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Collapsible Auto-Rules Accordion (Hidden until tapped — zero clutter!) */}
+      <section className="surface-card" style={{ marginBottom: 0, padding: '10px 14px' }}>
+        <button
+          type="button"
+          onClick={() => setRulesOpen((v) => !v)}
+          style={{
+            width: '100%',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontWeight: 700,
+            fontSize: 13,
+          }}
+        >
+          <span>🤖 Quy tắc tự phân loại đã học ({wsRules.length})</span>
+          {rulesOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
+
+        {rulesOpen && (
+          <div style={{ marginTop: 10 }}>
+            {wsRules.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                Chưa có quy tắc nào — khi bạn gán hạng mục trong Duyệt nhanh, app sẽ tự nhớ!
               </div>
-            ))}
+            ) : (
+              <div className="tx-list">
+                {wsRules.map((r) => (
+                  <div key={r.id} className="tx-item">
+                    <div className="tx-main">
+                      <div className="tx-title">
+                        {r.pattern_keyword ? `"${r.pattern_keyword}"` : r.counterparty_account}
+                      </div>
+                      <div className="tx-sub">
+                        <span>→ {r.category_name}</span>
+                        <span>•</span>
+                        <span>{r.hit_count} lần</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tx-badge"
+                      onClick={() => void handleDeleteRule(r.id)}
+                      aria-label="Xóa quy tắc"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </section>
-    </>
+
+      {/* Bottom Sheet: Edit Category Limit */}
+      {editingCat && (
+        <div className="modal-backdrop" onClick={() => setEditingCat(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <form className="form-stack" onSubmit={handleSaveCategoryBudget}>
+              <div className="section-heading">
+                <span>
+                  {CAT_EMOJI[editingCat.slug] ?? '🧾'} Hạn mức {editingCat.name}
+                </span>
+                <button type="button" onClick={() => setEditingCat(null)}>
+                  ✕
+                </button>
+              </div>
+              <label style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                Số tiền tối đa mỗi tháng (để trống hoặc 0 để tắt cảnh báo)
+              </label>
+              <MoneyInput
+                id="edit-cat-budget-input"
+                placeholder="VD: 3,000,000"
+                value={editCatBudget}
+                onValueChange={setEditCatBudget}
+                autoFocus
+              />
+              <button type="submit" className="primary-btn">
+                Lưu hạn mức
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet: Add Fixed Bill / Sinking Fund */}
+      {showAddFund && (
+        <div className="modal-backdrop" onClick={() => setShowAddFund(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <form className="form-stack" onSubmit={handleCreateCommitment}>
+              <div className="section-heading">
+                <span>+ Thêm khoản cố định / Quỹ</span>
+                <button type="button" onClick={() => setShowAddFund(false)}>
+                  ✕
+                </button>
+              </div>
+              <select
+                className="select-input"
+                value={kind}
+                onChange={(e) =>
+                  setKind(e.target.value as 'FIXED_BILL' | 'SINKING_FUND' | 'FIXED_SAVING')
+                }
+              >
+                <option value="FIXED_BILL">📄 Hóa đơn cố định hàng tháng (Tiền nhà, Wifi...)</option>
+                <option value="FIXED_SAVING">🐷 Tiết kiệm định kỳ hàng tháng</option>
+                <option value="SINKING_FUND">🎯 Quỹ tích lũy mục tiêu (Du lịch, Bảo dưỡng xe...)</option>
+              </select>
+              <input
+                id="commitment-name-input"
+                className="text-input"
+                type="text"
+                placeholder="Tên khoản (VD: Tiền trọ, Điện nước, Du lịch)"
+                value={fundName}
+                onChange={(e) => setFundName(e.target.value)}
+                required
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: kind === 'SINKING_FUND' ? '2fr 1fr' : '1fr', gap: 8 }}>
+                <MoneyInput
+                  id="commitment-amount-input"
+                  placeholder={kind === 'SINKING_FUND' ? 'Tổng mục tiêu (VD: 12,000,000)' : 'Mỗi tháng (VD: 4,500,000)'}
+                  value={targetStr}
+                  onValueChange={setTargetStr}
+                  required
+                />
+                {kind === 'SINKING_FUND' && (
+                  <input
+                    id="commitment-months-input"
+                    className="text-input num"
+                    type="number"
+                    min={1}
+                    max={60}
+                    placeholder="Số tháng"
+                    value={monthsStr}
+                    onChange={(e) => setMonthsStr(e.target.value)}
+                  />
+                )}
+              </div>
+              <button id="add-commitment-btn" type="submit" className="primary-btn">
+                Lưu khoản này
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
   );
 };

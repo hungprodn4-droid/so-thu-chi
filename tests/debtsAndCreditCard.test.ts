@@ -280,4 +280,68 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(res.body.transaction.amount_vnd).toBe(50000);
     expect(res.body.shortReply).toContain('50.000đ');
   });
+
+  it('tracks historical balance_after_vnd on each expense and computes full monthly calendar stats', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'stats@friends.vn',
+      password: 'password123',
+      displayName: 'Stats User',
+      withSampleData: false,
+    });
+    const token = reg.body.token as string;
+    const wsId = reg.body.user.workspaces[0].id as string;
+
+    const boot = await request(app)
+      .get('/api/finance/bootstrap')
+      .set('Authorization', `Bearer ${token}`);
+    const cashAcc = (boot.body.accounts as Array<{ id: string; workspace_id: string; kind: string }>).find(
+      (a) => a.workspace_id === wsId && a.kind === 'CASH'
+    )!;
+
+    // Set initial Cash balance to 1,000,000đ
+    await request(app)
+      .patch(`/api/finance/accounts/${cashAcc.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ balanceVnd: 1000000 });
+
+    // Record 2 expenses in November 2026: -200,000đ (balance -> 800,000đ), then -150,000đ (balance -> 650,000đ)
+    const tx1 = await request(app)
+      .post('/api/finance/quick-add')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: cashAcc.id,
+        text: 'Ăn trưa tháng 11 200k',
+        occurredAt: '2026-11-10T05:00:00.000Z',
+      });
+    expect(tx1.status).toBe(201);
+
+    const tx2 = await request(app)
+      .post('/api/finance/quick-add')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: cashAcc.id,
+        text: 'Mua sách tháng 11 150k',
+        occurredAt: '2026-11-12T06:00:00.000Z',
+      });
+    expect(tx2.status).toBe(201);
+
+    const statsRes = await request(app)
+      .get(`/api/finance/stats?workspaceId=${encodeURIComponent(wsId)}&month=2026-11`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(statsRes.status).toBe(200);
+    const st = statsRes.body.stats;
+    expect(st.monthKey).toBe('2026-11');
+    expect(st.daysInMonth).toBe(30);
+    expect(st.totalExpenseVnd).toBe(350000);
+    expect(st.calendarDays.find((d: { day: number }) => d.day === 10).expenseVnd).toBe(200000);
+    expect(st.calendarDays.find((d: { day: number }) => d.day === 12).expenseVnd).toBe(150000);
+
+    const txNov12 = st.transactions.find((t: { amount_vnd: number }) => t.amount_vnd === 150000);
+    const txNov10 = st.transactions.find((t: { amount_vnd: number }) => t.amount_vnd === 200000);
+    expect(txNov12.balance_after_vnd).toBe(650000);
+    expect(txNov10.balance_after_vnd).toBe(800000);
+  });
 });

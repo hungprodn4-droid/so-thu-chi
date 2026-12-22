@@ -29,7 +29,7 @@ interface HomeSafeToSpendProps {
   onOpenDebts: () => void;
   onOpenLedger: () => void;
   onOpenBudget: () => void;
-  onOpenConnect: () => void;
+  onOpenStats: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -67,7 +67,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   onOpenDebts,
   onOpenLedger,
   onOpenBudget,
-  onOpenConnect,
+  onOpenStats,
   onNotify,
 }) => {
   const [quickText, setQuickText] = useState(initialSharedText ?? '');
@@ -77,7 +77,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
 
   // Clean Shopee Bottom Sheets (Zero clutter on Home screen!)
   const [activeSheet, setActiveSheet] = useState<
-    null | 'EASY_ADD' | 'FORMULA' | 'WALLETS' | 'CASH_RECONCILE' | 'WORKSPACES'
+    null | 'EASY_ADD' | 'WALLETS' | 'CASH_RECONCILE' | 'WORKSPACES'
   >(null);
 
   // Easy Add Sheet state
@@ -114,7 +114,6 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   }, [cashAccount?.id, cashAccount?.balance_vnd]);
 
   const isPersonal = summary.workspaceType === 'PERSONAL';
-  const isOverToday = summary.remainingTodayVnd < 0;
 
   const handleQuickSubmit = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
@@ -346,55 +345,55 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
         </form>
       </header>
 
-      {/* 2. Floating ShopeePay-Style Wallet Summary Card */}
-      <section className="shopee-wallet-float" aria-label="Tóm tắt tiền được tiêu hôm nay">
+      {/* 2. Floating ShopeePay-Style Wallet & Monthly Thu/Chi Card */}
+      <section className="shopee-wallet-float" aria-label="Tổng số dư ví và thu chi tháng">
         <button
-          id="toggle-formula-btn"
+          id="open-wallets-sheet-btn"
           type="button"
           className="wallet-left"
-          onClick={() => setActiveSheet('FORMULA')}
+          onClick={() => setActiveSheet('WALLETS')}
         >
           <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-            {isPersonal ? 'Hôm nay được tiêu ⓘ' : `Số dư ${summary.workspaceName}`}
+            Tổng số dư các ví ›
           </div>
           <div
-            id="safe-to-spend-value"
-            className={`safe-big-num ${isPersonal && isOverToday ? 'over' : ''}`}
+            id="total-balance-value"
+            className="safe-big-num"
+            style={{ color: summary.totalAccountBalanceVnd < 0 ? 'var(--coral-700)' : 'var(--ink-primary)' }}
           >
-            {isPersonal
-              ? formatVnd(summary.remainingTodayVnd)
-              : formatVnd(summary.totalAccountBalanceVnd)}
+            {formatVnd(summary.totalAccountBalanceVnd)}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }} className="num">
-            {isPersonal
-              ? `Đã tiêu hôm nay: ${formatVnd(summary.spentTodayVnd)}`
-              : `Đã chi tháng: ${formatVnd(summary.spentMonthNetVnd)}`}
+            {isPersonal && summary.totalDebtPayableVnd > 0
+              ? `Nợ phải trả: ${formatVnd(summary.totalDebtPayableVnd)}`
+              : `Hôm nay đã chi: ${formatVnd(summary.spentTodayVnd)}`}
           </div>
         </button>
 
         <button
-          id="open-wallets-sheet-btn"
+          id="open-stats-from-card-btn"
           type="button"
           className="wallet-right"
-          onClick={() => setActiveSheet('WALLETS')}
+          onClick={onOpenStats}
         >
           <div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Tổng tiền các ví ›</div>
-            <div className="num" style={{ fontWeight: 700, fontSize: 14 }}>
-              {formatVnd(summary.totalAccountBalanceVnd)}
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Thu tháng này</div>
+            <div
+              className="num"
+              style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--brand-teal)' }}
+            >
+              +{formatVnd(summary.extraIncomeMonthVnd)}
             </div>
           </div>
-          {isPersonal && (
-            <div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Dư nợ thẻ &amp; Nợ</div>
-              <div
-                className="num"
-                style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--brand-orange)' }}
-              >
-                {formatVnd(summary.totalDebtPayableVnd)}
-              </div>
+          <div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Chi tháng này ›</div>
+            <div
+              className="num"
+              style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--brand-orange)' }}
+            >
+              -{formatVnd(summary.spentMonthNetVnd)}
             </div>
-          )}
+          </div>
         </button>
       </section>
 
@@ -414,6 +413,18 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               ➕
             </span>
             <span className="shortcut-label">Ghi thu chi</span>
+          </button>
+
+          <button
+            id="tile-stats"
+            type="button"
+            className="shortcut-tile"
+            onClick={onOpenStats}
+          >
+            <span className="shortcut-box" style={{ background: '#E0F2FE' }}>
+              📊
+            </span>
+            <span className="shortcut-label">Thống kê</span>
           </button>
 
           <button
@@ -498,28 +509,15 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             </span>
             <span className="shortcut-label">Xuất Excel</span>
           </button>
-
-          <button
-            id="tile-connect"
-            type="button"
-            className="shortcut-tile"
-            onClick={onOpenConnect}
-          >
-            <span className="shortcut-box" style={{ background: '#FFEDD5' }}>
-              📲
-            </span>
-            <span className="shortcut-label">Tự động SMS</span>
-          </button>
         </div>
       </section>
 
-      {/* 4. Single-Line Compact Burn Rate Flash Notice (Zero visual clutter!) */}
+      {/* 4. Single-Line Compact Burn Rate Flash Notice */}
       {topAlert && (
         <div className="flash-notice-bar">
           <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             <span className="flash-tag">LƯU Ý</span>
-            <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% — nên giữ{' '}
-            <strong className="num">{formatVnd(topAlert.newDailyCeilingVnd)}/ngày</strong>
+            <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% hạn mức tháng
           </div>
           <button
             type="button"
@@ -590,6 +588,14 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                           <span className="tx-badge reimb">Chi hộ</span>
                         )}
                       </div>
+                      {typeof tx.balance_after_vnd === 'number' && (
+                        <div
+                          style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
+                          className="num"
+                        >
+                          Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                        </div>
+                      )}
                     </div>
                     <div className="tx-amount-col">
                       <div className={`tx-amount ${tx.type.toLowerCase()}`}>
@@ -768,57 +774,6 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 >
                   Lưu vào Sổ Thu Chi
                 </button>
-              </div>
-            )}
-
-            {activeSheet === 'FORMULA' && (
-              <div className="form-stack">
-                <div className="section-heading">
-                  <span>Cách tính tiền được tiêu hôm nay</span>
-                  <button type="button" onClick={() => setActiveSheet(null)}>
-                    ✕
-                  </button>
-                </div>
-                <div
-                  style={{
-                    background: 'var(--bg-subtle)',
-                    padding: 12,
-                    borderRadius: 10,
-                    fontSize: 13,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Thu nhập tháng</span>
-                    <strong className="num" style={{ color: 'var(--brand-teal)' }}>
-                      +{formatVnd(summary.monthlyIncomeVnd)}
-                    </strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Trừ Tiết kiệm + Hóa đơn + Quỹ tích lũy</span>
-                    <strong className="num">-{formatVnd(summary.totalCommitmentsVnd)}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Trừ Đã tiêu từ đầu tháng</span>
-                    <strong className="num">-{formatVnd(summary.spentMonthNetVnd)}</strong>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      borderTop: '1px solid var(--hairline-strong)',
-                      paddingTop: 6,
-                      fontWeight: 700,
-                    }}
-                  >
-                    <span>Chia đều {summary.daysRemainingIncludingToday} ngày còn lại</span>
-                    <span className="num" style={{ color: 'var(--brand-orange)' }}>
-                      {formatVnd(summary.dailyOpeningAllowanceVnd)}/ngày
-                    </span>
-                  </div>
-                </div>
               </div>
             )}
 

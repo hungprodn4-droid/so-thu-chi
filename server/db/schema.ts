@@ -228,4 +228,11 @@ export function initializeSchema(db: DbInstance): void {
   if (!colNames.has('due_day')) {
     db.exec('ALTER TABLE accounts ADD COLUMN due_day INTEGER');
   }
+
+  // Safe migration for historical balance snapshot after each transaction
+  const txCols = db.prepare('PRAGMA table_info(transactions)').all() as Array<{ name: string }>;
+  const txColNames = new Set(txCols.map((c) => c.name));
+  if (!txColNames.has('balance_after_vnd')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN balance_after_vnd INTEGER');
+  }
 }

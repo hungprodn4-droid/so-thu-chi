@@ -75,7 +75,7 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
       await onRefresh();
       onNotify(
         kind === 'INSTALLMENT'
-          ? `Đã thêm trả góp "${title.trim()}" — tự động giữ tiền kỳ hàng tháng trong Safe-to-Spend!`
+          ? `Đã thêm trả góp "${title.trim()}" vào Sổ Nợ & Thẻ!`
           : `Đã lưu khoản nợ "${title.trim()}" vào Sổ Nợ.`
       );
     } catch (err) {

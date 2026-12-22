@@ -112,6 +112,8 @@ export interface TransactionItem {
   transfer_pair_id: string | null;
   is_reimbursable: number;
   expected_self_share_vnd: number | null;
+  balance_after_vnd?: number | null;
+  vn_date?: string;
   occurred_at: string;
 }
 
@@ -179,4 +181,53 @@ export interface SafeToSpendSummary {
     exceedsThreshold: boolean;
   };
   burnRateAlerts: BurnRateAlert[];
+}
+
+export interface CategoryStatItem {
+  categoryId: string;
+  slug: string;
+  name: string;
+  color: string;
+  amountVnd: number;
+  percent: number;
+  count: number;
+}
+
+export interface CalendarDayStat {
+  date: string;
+  day: number;
+  incomeVnd: number;
+  expenseVnd: number;
+  netVnd: number;
+  txCount: number;
+}
+
+export interface MonthlyTrendPoint {
+  monthKey: string;
+  label: string;
+  incomeVnd: number;
+  expenseVnd: number;
+}
+
+export interface MonthlyStatsResponse {
+  workspaceId: string;
+  workspaceName: string;
+  monthKey: string;
+  year: number;
+  month: number;
+  daysInMonth: number;
+  firstWeekdayMon0: number;
+  todayVnDate: string;
+  totalIncomeVnd: number;
+  totalExpenseVnd: number;
+  totalTransferVnd: number;
+  netCashflowVnd: number;
+  txCount: number;
+  avgDailyExpenseVnd: number;
+  calendarDays: CalendarDayStat[];
+  expenseByCategory: CategoryStatItem[];
+  incomeByCategory: CategoryStatItem[];
+  monthlyTrend: MonthlyTrendPoint[];
+  transactions: TransactionItem[];
+  topExpenses: TransactionItem[];
 }

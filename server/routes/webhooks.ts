@@ -189,7 +189,7 @@ webhooksRouter.post('/ingest', (req, res) => {
         ? 'Đã bỏ qua thông báo trùng lặp.'
         : ingestRes.pairedAsTransfer
           ? `Tự động khớp Chuyển ví nội bộ ${Number(ingestRes.transaction.amount_vnd).toLocaleString('vi-VN')}đ (Không tính chi tiêu).`
-          : `Đã ghi ${Number(ingestRes.transaction.amount_vnd).toLocaleString('vi-VN')}đ • Còn được tiêu hôm nay: ${dash.remainingTodayVnd.toLocaleString('vi-VN')}đ`,
+          : `Đã ghi ${Number(ingestRes.transaction.amount_vnd).toLocaleString('vi-VN')}đ • Tổng chi tháng này: ${dash.spentMonthNetVnd.toLocaleString('vi-VN')}đ`,
     });
   } catch (err) {
     res.status(400).json({

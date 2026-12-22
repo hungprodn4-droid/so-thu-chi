@@ -23,7 +23,6 @@ interface OpenReimbursableItem {
 interface SwipeReviewPageProps {
   workspaceId: string;
   categories: Category[];
-  tomorrowProjectedAllowanceVnd: number;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -31,7 +30,6 @@ interface SwipeReviewPageProps {
 export const SwipeReviewPage: React.FC<SwipeReviewPageProps> = ({
   workspaceId,
   categories,
-  tomorrowProjectedAllowanceVnd,
   onRefresh,
   onNotify,
 }) => {
@@ -205,24 +203,11 @@ export const SwipeReviewPage: React.FC<SwipeReviewPageProps> = ({
           <h2 style={{ margin: '0 0 6px', fontSize: 18 }}>
             Sổ hôm nay đã sạch bóng!
           </h2>
-          <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+          <p style={{ margin: '0 0 6px', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
             {processedCount > 0
               ? `Bạn vừa xử lý xong ${processedCount} giao dịch chỉ trong ${elapsedSec} giây.`
               : 'Mọi giao dịch tự động đều đã khớp quy tắc phân loại.'}
           </p>
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-shell)',
-              fontSize: 13.5,
-            }}
-          >
-            Hạn mức dự kiến cho ngày mai:{' '}
-            <strong className="num" style={{ color: 'var(--forest-800)' }}>
-              {formatVnd(tomorrowProjectedAllowanceVnd)}/ngày
-            </strong>
-          </div>
         </section>
       ) : (
         <section className="swipe-stage">

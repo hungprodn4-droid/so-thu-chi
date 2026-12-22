@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  CheckSquare,
+  BarChart3,
   CreditCard,
   Home,
   PieChart,
@@ -17,6 +17,7 @@ import { DebtAndCreditPage } from './pages/DebtAndCreditPage.tsx';
 import { HomeSafeToSpend } from './pages/HomeSafeToSpend.tsx';
 import { LedgerAndReimbursePage } from './pages/LedgerAndReimbursePage.tsx';
 import { PlanningAndSinkingFundsPage } from './pages/PlanningAndSinkingFundsPage.tsx';
+import { StatsPage } from './pages/StatsPage.tsx';
 import { SwipeReviewPage } from './pages/SwipeReviewPage.tsx';
 import type {
   Account,
@@ -30,14 +31,14 @@ import type {
   Workspace,
 } from './types.ts';
 
-type TabKey = 'home' | 'review' | 'debts' | 'ledger' | 'plan' | 'connect';
+type TabKey = 'home' | 'stats' | 'review' | 'debts' | 'ledger' | 'plan' | 'connect';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'review' || t === 'ledger' || t === 'plan' || t === 'connect') return t;
+    if (t === 'stats' || t === 'review' || t === 'debts' || t === 'ledger' || t === 'plan' || t === 'connect') return t;
     return 'home';
   });
 
@@ -226,7 +227,15 @@ export const App: React.FC = () => {
             onOpenDebts={() => setActiveTab('debts')}
             onOpenLedger={() => setActiveTab('ledger')}
             onOpenBudget={() => setActiveTab('plan')}
-            onOpenConnect={() => setActiveTab('connect')}
+            onOpenStats={() => setActiveTab('stats')}
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'stats' && activeWorkspace && (
+          <StatsPage
+            workspaceId={activeWorkspace.id}
+            workspaceName={activeWorkspace.name}
             onNotify={notify}
           />
         )}
@@ -235,7 +244,6 @@ export const App: React.FC = () => {
           <SwipeReviewPage
             workspaceId={activeWorkspace.id}
             categories={categories}
-            tomorrowProjectedAllowanceVnd={summary?.tomorrowProjectedAllowanceVnd ?? 0}
             onRefresh={() => loadFinanceData(activeWorkspace.id)}
             onNotify={notify}
           />
@@ -264,6 +272,7 @@ export const App: React.FC = () => {
         {activeTab === 'plan' && activeWorkspace && (
           <PlanningAndSinkingFundsPage
             workspace={activeWorkspace}
+            summary={summary}
             commitments={commitments}
             categories={categories}
             autoRules={autoRules}
@@ -288,24 +297,24 @@ export const App: React.FC = () => {
         <button
           id="nav-tab-home"
           type="button"
-          className={`nav-tab ${activeTab === 'home' || activeTab === 'ledger' ? 'active' : ''}`}
+          className={`nav-tab ${activeTab === 'home' || activeTab === 'ledger' || activeTab === 'review' ? 'active' : ''}`}
           onClick={() => setActiveTab('home')}
         >
           <Home size={19} />
           <span>Trang chủ</span>
+          {(summary?.pendingReviewCount ?? 0) > 0 && activeTab !== 'review' && (
+            <span className="nav-badge">{summary!.pendingReviewCount}</span>
+          )}
         </button>
 
         <button
-          id="nav-tab-review"
+          id="nav-tab-stats"
           type="button"
-          className={`nav-tab ${activeTab === 'review' ? 'active' : ''}`}
-          onClick={() => setActiveTab('review')}
+          className={`nav-tab ${activeTab === 'stats' ? 'active' : ''}`}
+          onClick={() => setActiveTab('stats')}
         >
-          <CheckSquare size={19} />
-          <span>Duyệt nhanh</span>
-          {(summary?.pendingReviewCount ?? 0) > 0 && (
-            <span className="nav-badge">{summary!.pendingReviewCount}</span>
-          )}
+          <BarChart3 size={19} />
+          <span>Thống kê</span>
         </button>
 
         <button
@@ -324,7 +333,7 @@ export const App: React.FC = () => {
           className={`nav-tab ${activeTab === 'plan' ? 'active' : ''}`}
           onClick={() => setActiveTab('plan')}
         >
-          <PieChart size={20} />
+          <PieChart size={19} />
           <span>Ngân sách</span>
         </button>
 
@@ -334,7 +343,7 @@ export const App: React.FC = () => {
           className={`nav-tab ${activeTab === 'connect' ? 'active' : ''}`}
           onClick={() => setActiveTab('connect')}
         >
-          <User size={20} />
+          <User size={19} />
           <span>Tiện ích</span>
         </button>
       </nav>

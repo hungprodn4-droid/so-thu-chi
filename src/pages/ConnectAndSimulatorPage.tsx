@@ -375,7 +375,7 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
             disabled={simRunning}
             onClick={() => void handleSimulate('biz_invoice')}
           >
-            5. MB Bank Dự án -4.200.000đ &rarr; Tự vào Workspace Làm ăn (Safe-to-Spend cá nhân giữ nguyên)
+            5. MB Bank Dự án -4.200.000đ &rarr; Tự vào Sổ Làm ăn (Tách bạch hoàn toàn với Sổ Cá nhân)
           </button>
         </div>
       </section>

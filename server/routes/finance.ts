@@ -2,6 +2,10 @@ import { Router } from 'express';
 import { getDb } from '../db/schema.ts';
 import { parseWithGeminiFallback } from '../engine/aiFallback.ts';
 import {
+  attachHistoricalBalances,
+  computeMonthlyStatsAndCalendar,
+} from '../engine/analytics.ts';
+import {
   ingestAndCleanTransaction,
   linkReimbursement,
   markTransactionAsInternalTransfer,
@@ -525,10 +529,35 @@ financeRouter.get('/transactions', (req: AuthedRequest, res) => {
     )
     .all(req.user!.id);
 
+  const enrichedRows = attachHistoricalBalances(db, req.user!.id, rows);
+
   res.json({
-    transactions: rows,
+    transactions: enrichedRows,
     reimbursementLinks: links,
   });
+});
+
+financeRouter.get('/stats', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const workspaceId =
+    typeof req.query.workspaceId === 'string' && req.query.workspaceId
+      ? req.query.workspaceId
+      : undefined;
+  const monthKey =
+    typeof req.query.month === 'string' && req.query.month ? req.query.month : undefined;
+
+  try {
+    const stats = computeMonthlyStatsAndCalendar(db, {
+      userId: req.user!.id,
+      workspaceId,
+      monthKey,
+    });
+    res.json({ stats });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Không thể tải thống kê thu chi.',
+    });
+  }
 });
 
 financeRouter.delete('/transactions/:id', (req: AuthedRequest, res) => {

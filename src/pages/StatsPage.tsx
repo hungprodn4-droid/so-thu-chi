@@ -1,0 +1,737 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import {
+  apiFetch,
+  formatShortDateTime,
+  formatVnd,
+  getStoredToken,
+} from '../lib/api.ts';
+import type { CategoryStatItem, MonthlyStatsResponse } from '../types.ts';
+
+interface StatsPageProps {
+  workspaceId: string;
+  workspaceName: string;
+  onNotify: (msg: string) => void;
+}
+
+const CAT_EMOJI: Record<string, string> = {
+  food: '🍜',
+  coffee: '☕',
+  transport: '⛽',
+  housing: '🏠',
+  groceries: '🛒',
+  shopping: '🛍️',
+  health: '💊',
+  subscriptions: '📺',
+  social: '🎁',
+  petty_cash: '🪙',
+  other_expense: '🧾',
+  salary: '💰',
+  side_income: '📈',
+  biz_ops: '📦',
+  biz_ads: '📣',
+  biz_revenue: '💵',
+  custodial_out: '📤',
+  custodial_in: '📥',
+};
+
+const WEEKDAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+function getCurrentVnMonthKey(): string {
+  const vnMs = Date.now() + 7 * 60 * 60 * 1000;
+  return new Date(vnMs).toISOString().slice(0, 7);
+}
+
+function shiftMonth(monthKey: string, delta: number): string {
+  const [y, m] = monthKey.split('-').map((n) => Number.parseInt(n, 10));
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatCompactMoney(amount: number): string {
+  const abs = Math.abs(amount);
+  if (abs === 0) return '';
+  if (abs >= 1_000_000_000) {
+    const v = abs / 1_000_000_000;
+    return `${v >= 10 ? Math.round(v) : Math.round(v * 10) / 10}tỷ`;
+  }
+  if (abs >= 1_000_000) {
+    const v = abs / 1_000_000;
+    return `${v >= 10 ? Math.round(v) : Math.round(v * 10) / 10}tr`;
+  }
+  if (abs >= 1_000) {
+    return `${Math.round(abs / 1_000)}k`;
+  }
+  return String(abs);
+}
+
+const DonutChart: React.FC<{ items: CategoryStatItem[]; totalVnd: number; label: string }> = ({
+  items,
+  totalVnd,
+  label,
+}) => {
+  const radius = 56;
+  const stroke = 18;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0 12px' }}>
+      <div style={{ position: 'relative', width: 152, height: 152 }}>
+        <svg width="152" height="152" viewBox="0 0 152 152" style={{ transform: 'rotate(-90deg)' }}>
+          <circle
+            cx="76"
+            cy="76"
+            r={radius}
+            fill="none"
+            stroke="var(--bg-muted)"
+            strokeWidth={stroke}
+          />
+          {totalVnd > 0 &&
+            items.map((item) => {
+              const frac = item.amountVnd / totalVnd;
+              const dashLen = Math.max(0, frac * circumference - 1.5);
+              const segOffset = offset;
+              offset += frac * circumference;
+              return (
+                <circle
+                  key={item.categoryId}
+                  cx="76"
+                  cy="76"
+                  r={radius}
+                  fill="none"
+                  stroke={item.color || '#EE4D2D'}
+                  strokeWidth={stroke}
+                  strokeDasharray={`${dashLen} ${circumference}`}
+                  strokeDashoffset={-segOffset}
+                />
+              );
+            })}
+        </svg>
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            textAlign: 'center',
+            padding: '0 16px',
+          }}
+        >
+          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>{label}</div>
+          <div className="num" style={{ fontSize: 13.5, fontWeight: 800, marginTop: 2 }}>
+            {formatVnd(totalVnd)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StatsPage: React.FC<StatsPageProps> = ({
+  workspaceId,
+  workspaceName,
+  onNotify,
+}) => {
+  const [monthKey, setMonthKey] = useState<string>(getCurrentVnMonthKey);
+  const [stats, setStats] = useState<MonthlyStatsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [chartMode, setChartMode] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
+  const [activeView, setActiveView] = useState<'CALENDAR' | 'CHARTS'>('CALENDAR');
+
+  const loadStats = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ stats: MonthlyStatsResponse }>(
+        `/api/finance/stats?workspaceId=${encodeURIComponent(workspaceId)}&month=${encodeURIComponent(monthKey)}`
+      );
+      setStats(res.stats);
+      // Auto-select today if viewing current month, otherwise clear so whole month shows cleanly
+      if (res.stats.todayVnDate.startsWith(res.stats.monthKey)) {
+        setSelectedDate(res.stats.todayVnDate);
+      } else {
+        setSelectedDate(null);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể tải thống kê.');
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceId, monthKey, onNotify]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  const handleExportCsv = async () => {
+    try {
+      const token = getStoredToken();
+      const resp = await fetch(
+        `/api/finance/export.csv?workspaceId=${encodeURIComponent(workspaceId)}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: 'include',
+        }
+      );
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `so-thu-chi-${monthKey}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify('Đã tải file Excel (CSV)!');
+    } catch {
+      onNotify('Không thể tải file CSV.');
+    }
+  };
+
+  const monthTitle = stats
+    ? `Tháng ${String(stats.month).padStart(2, '0')} / ${stats.year}`
+    : monthKey;
+
+  const selectedDayInfo = stats?.calendarDays.find((d) => d.date === selectedDate) ?? null;
+  const visibleTxs = stats
+    ? selectedDate
+      ? stats.transactions.filter((t) => t.vn_date === selectedDate)
+      : stats.transactions
+    : [];
+
+  const activeCategories = stats
+    ? chartMode === 'EXPENSE'
+      ? stats.expenseByCategory
+      : stats.incomeByCategory
+    : [];
+  const activeCatTotal = stats
+    ? chartMode === 'EXPENSE'
+      ? stats.totalExpenseVnd
+      : stats.totalIncomeVnd
+    : 0;
+
+  const maxTrendVal = stats
+    ? Math.max(
+        1,
+        ...stats.monthlyTrend.flatMap((m) => [m.incomeVnd, m.expenseVnd])
+      )
+    : 1;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Month Navigator Header */}
+      <section
+        className="surface-card"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '10px 12px',
+          marginBottom: 0,
+        }}
+      >
+        <button
+          id="stats-prev-month-btn"
+          type="button"
+          className="secondary-btn"
+          style={{ padding: '6px 10px', height: 34 }}
+          onClick={() => setMonthKey((m) => shiftMonth(m, -1))}
+          aria-label="Tháng trước"
+        >
+          <ChevronLeft size={16} />
+        </button>
+
+        <div style={{ textAlign: 'center' }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>{monthTitle}</div>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+            Sổ: {workspaceName}
+          </div>
+        </div>
+
+        <button
+          id="stats-next-month-btn"
+          type="button"
+          className="secondary-btn"
+          style={{ padding: '6px 10px', height: 34 }}
+          onClick={() => setMonthKey((m) => shiftMonth(m, 1))}
+          aria-label="Tháng sau"
+        >
+          <ChevronRight size={16} />
+        </button>
+      </section>
+
+      {/* Clean 3-Stat Monthly Strip */}
+      <section
+        className="surface-card"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, 1fr)',
+          gap: 6,
+          padding: '12px 10px',
+          textAlign: 'center',
+          marginBottom: 0,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Tổng Thu</div>
+          <div
+            className="num"
+            style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--brand-teal)', marginTop: 2 }}
+          >
+            +{formatVnd(stats?.totalIncomeVnd ?? 0)}
+          </div>
+        </div>
+        <div
+          style={{
+            borderLeft: '1px solid var(--hairline)',
+            borderRight: '1px solid var(--hairline)',
+          }}
+        >
+          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Tổng Chi</div>
+          <div
+            className="num"
+            style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--brand-orange)', marginTop: 2 }}
+          >
+            -{formatVnd(stats?.totalExpenseVnd ?? 0)}
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Chênh lệch</div>
+          <div
+            className="num"
+            style={{
+              fontSize: 13.5,
+              fontWeight: 800,
+              color:
+                (stats?.netCashflowVnd ?? 0) >= 0 ? 'var(--brand-teal)' : 'var(--coral-700)',
+              marginTop: 2,
+            }}
+          >
+            {(stats?.netCashflowVnd ?? 0) >= 0 ? '+' : ''}
+            {formatVnd(stats?.netCashflowVnd ?? 0)}
+          </div>
+        </div>
+      </section>
+
+      {/* Clean 2-Mode View Switcher: Full-Month Daily Calendar vs Category Charts */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 6,
+          background: 'var(--bg-surface)',
+          padding: 4,
+          borderRadius: 12,
+          border: '1px solid var(--hairline)',
+        }}
+      >
+        <button
+          id="stats-tab-calendar"
+          type="button"
+          className={activeView === 'CALENDAR' ? 'primary-btn' : 'secondary-btn'}
+          style={{ height: 36, borderRadius: 9, fontSize: 13 }}
+          onClick={() => setActiveView('CALENDAR')}
+        >
+          📅 Lịch thu chi ngày
+        </button>
+        <button
+          id="stats-tab-charts"
+          type="button"
+          className={activeView === 'CHARTS' ? 'primary-btn' : 'secondary-btn'}
+          style={{ height: 36, borderRadius: 9, fontSize: 13 }}
+          onClick={() => setActiveView('CHARTS')}
+        >
+          🍩 Biểu đồ danh mục
+        </button>
+      </div>
+
+      {loading && !stats ? (
+        <div style={{ textAlign: 'center', padding: 32, color: 'var(--ink-secondary)', fontSize: 13 }}>
+          Đang tải thống kê...
+        </div>
+      ) : stats && activeView === 'CALENDAR' ? (
+        <>
+          {/* Full-Month Daily Calendar Grid (All days of the month in ONE screen!) */}
+          <section className="surface-card" style={{ padding: '12px 8px', marginBottom: 0 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '0 4px 8px',
+              }}
+            >
+              <span style={{ fontSize: 12.5, fontWeight: 700 }}>
+                Thu chi từng ngày ({monthTitle})
+              </span>
+              <span style={{ fontSize: 11, color: 'var(--ink-secondary)' }} className="num">
+                TB chi: {formatVnd(stats.avgDailyExpenseVnd)}/ngày
+              </span>
+            </div>
+
+            <div className="cal-weekdays">
+              {WEEKDAY_LABELS.map((w) => (
+                <div key={w} className="cal-weekday">
+                  {w}
+                </div>
+              ))}
+            </div>
+
+            <div className="cal-grid">
+              {Array.from({ length: stats.firstWeekdayMon0 }).map((_, idx) => (
+                <div key={`pad-${idx}`} className="cal-cell empty" />
+              ))}
+              {stats.calendarDays.map((day) => {
+                const isSelected = selectedDate === day.date;
+                const isToday = stats.todayVnDate === day.date;
+                const hasActivity = day.incomeVnd > 0 || day.expenseVnd > 0;
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    className={`cal-cell ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''} ${hasActivity ? 'has-data' : ''}`}
+                    onClick={() => setSelectedDate(isSelected ? null : day.date)}
+                  >
+                    <span className="cal-day-num">{day.day}</span>
+                    {day.incomeVnd > 0 && (
+                      <span className="cal-amt inc">+{formatCompactMoney(day.incomeVnd)}</span>
+                    )}
+                    {day.expenseVnd > 0 && (
+                      <span className="cal-amt exp">-{formatCompactMoney(day.expenseVnd)}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Selected Day (or Whole Month) Transaction History with Historical Balance */}
+          <section className="surface-card" style={{ marginBottom: 0 }}>
+            <div className="section-heading" style={{ marginBottom: 8 }}>
+              <span style={{ fontSize: 13.5 }}>
+                {selectedDayInfo
+                  ? `Chi tiết ngày ${String(selectedDayInfo.day).padStart(2, '0')}/${String(stats.month).padStart(2, '0')}`
+                  : `Tất cả giao dịch ${monthTitle} (${stats.transactions.length})`}
+              </span>
+              {selectedDate ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(null)}
+                  style={{ fontSize: 12, color: 'var(--brand-orange)', fontWeight: 700 }}
+                >
+                  Xem cả tháng
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleExportCsv()}
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--brand-teal)',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <Download size={13} /> Excel
+                </button>
+              )}
+            </div>
+
+            {selectedDayInfo && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  background: 'var(--bg-subtle)',
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  fontSize: 12,
+                  marginBottom: 8,
+                }}
+              >
+                <span>
+                  Thu:{' '}
+                  <strong className="num" style={{ color: 'var(--brand-teal)' }}>
+                    +{formatVnd(selectedDayInfo.incomeVnd)}
+                  </strong>
+                </span>
+                <span>
+                  Chi:{' '}
+                  <strong className="num" style={{ color: 'var(--brand-orange)' }}>
+                    -{formatVnd(selectedDayInfo.expenseVnd)}
+                  </strong>
+                </span>
+              </div>
+            )}
+
+            {visibleTxs.length === 0 ? (
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '22px 10px',
+                  fontSize: 12.5,
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                {selectedDate
+                  ? 'Ngày này không phát sinh giao dịch nào.'
+                  : 'Chưa có giao dịch nào trong tháng này.'}
+              </div>
+            ) : (
+              <div className="tx-list">
+                {visibleTxs.map((tx) => {
+                  const emoji =
+                    tx.type === 'TRANSFER'
+                      ? '⇄'
+                      : CAT_EMOJI[tx.category_slug ?? ''] ?? '🧾';
+                  return (
+                    <div key={tx.id} className="tx-item">
+                      <div className="tx-avatar">{emoji}</div>
+                      <div className="tx-main">
+                        <div className="tx-title">{tx.note || tx.counterparty || 'Giao dịch'}</div>
+                        <div className="tx-sub">
+                          <span>{tx.account_name}</span>
+                          <span>•</span>
+                          <span>
+                            {tx.type === 'TRANSFER'
+                              ? 'Chuyển ví (0đ chi)'
+                              : tx.category_name ?? 'Khác'}
+                          </span>
+                        </div>
+                        {typeof tx.balance_after_vnd === 'number' && (
+                          <div
+                            style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
+                            className="num"
+                          >
+                            Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                          </div>
+                        )}
+                      </div>
+                      <div className="tx-amount-col">
+                        <div className={`tx-amount ${tx.type.toLowerCase()}`}>
+                          {tx.type === 'EXPENSE'
+                            ? `-${formatVnd(tx.net_amount_vnd)}`
+                            : tx.type === 'INCOME'
+                              ? `+${formatVnd(tx.net_amount_vnd)}`
+                              : formatVnd(tx.amount_vnd)}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                          {formatShortDateTime(tx.occurred_at)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      ) : stats ? (
+        <>
+          {/* Donut Chart + Category Breakdown */}
+          <section className="surface-card" style={{ marginBottom: 0 }}>
+            <div className="section-heading" style={{ marginBottom: 8 }}>
+              <span>Cơ cấu theo danh mục</span>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className={chartMode === 'EXPENSE' ? 'tx-badge reimb' : 'tx-badge'}
+                  style={
+                    chartMode === 'EXPENSE'
+                      ? { background: 'var(--brand-orange-soft)', color: 'var(--brand-orange)', fontWeight: 700 }
+                      : undefined
+                  }
+                  onClick={() => setChartMode('EXPENSE')}
+                >
+                  Khoản Chi
+                </button>
+                <button
+                  type="button"
+                  className="tx-badge"
+                  style={
+                    chartMode === 'INCOME'
+                      ? { background: 'var(--brand-teal-soft)', color: 'var(--brand-teal)', fontWeight: 700 }
+                      : undefined
+                  }
+                  onClick={() => setChartMode('INCOME')}
+                >
+                  Khoản Thu
+                </button>
+              </div>
+            </div>
+
+            <DonutChart
+              items={activeCategories}
+              totalVnd={activeCatTotal}
+              label={chartMode === 'EXPENSE' ? 'Tổng Chi' : 'Tổng Thu'}
+            />
+
+            {activeCategories.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: 16, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                Chưa có số liệu {chartMode === 'EXPENSE' ? 'chi tiêu' : 'thu nhập'} trong tháng này.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {activeCategories.map((cat) => (
+                  <div key={cat.categoryId}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: 13,
+                        marginBottom: 4,
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                        <span>{CAT_EMOJI[cat.slug] ?? '🧾'}</span>
+                        <span>{cat.name}</span>
+                        <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500 }}>
+                          ({cat.count} GD • {cat.percent}%)
+                        </span>
+                      </span>
+                      <strong className="num" style={{ fontSize: 13 }}>
+                        {formatVnd(cat.amountVnd)}
+                      </strong>
+                    </div>
+                    <div className="progress-track" style={{ height: 6 }}>
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(100, cat.percent)}%`,
+                          background: cat.color || 'var(--brand-orange)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 6-Month Thu vs Chi Comparison */}
+          <section className="surface-card" style={{ marginBottom: 0 }}>
+            <div className="section-heading" style={{ marginBottom: 10 }}>
+              <span>Xu hướng 6 tháng gần nhất</span>
+              <span style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                <span style={{ color: 'var(--brand-teal)', fontWeight: 700 }}>■ Thu</span>{' '}
+                <span style={{ color: 'var(--brand-orange)', fontWeight: 700 }}>■ Chi</span>
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${stats.monthlyTrend.length}, 1fr)`,
+                gap: 6,
+                alignItems: 'end',
+                height: 116,
+                paddingTop: 8,
+              }}
+            >
+              {stats.monthlyTrend.map((m) => {
+                const incH = Math.max(3, Math.round((m.incomeVnd / maxTrendVal) * 76));
+                const expH = Math.max(3, Math.round((m.expenseVnd / maxTrendVal) * 76));
+                const isActive = m.monthKey === stats.monthKey;
+                return (
+                  <button
+                    key={m.monthKey}
+                    type="button"
+                    onClick={() => setMonthKey(m.monthKey)}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 2px',
+                      borderRadius: 8,
+                      background: isActive ? 'var(--brand-orange-soft)' : 'transparent',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-end',
+                        gap: 3,
+                        height: 80,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 10,
+                          height: m.incomeVnd > 0 ? incH : 2,
+                          borderRadius: '3px 3px 0 0',
+                          background: 'var(--brand-teal)',
+                        }}
+                        title={`Thu: ${formatVnd(m.incomeVnd)}`}
+                      />
+                      <div
+                        style={{
+                          width: 10,
+                          height: m.expenseVnd > 0 ? expH : 2,
+                          borderRadius: '3px 3px 0 0',
+                          background: 'var(--brand-orange)',
+                        }}
+                        title={`Chi: ${formatVnd(m.expenseVnd)}`}
+                      />
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: isActive ? 800 : 600,
+                        color: isActive ? 'var(--brand-orange)' : 'var(--ink-secondary)',
+                      }}
+                    >
+                      {m.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Top 5 Largest Expenses with Historical Balance */}
+          {stats.topExpenses.length > 0 && (
+            <section className="surface-card" style={{ marginBottom: 0 }}>
+              <div className="section-heading" style={{ marginBottom: 6 }}>
+                <span>Top khoản chi lớn nhất {monthTitle}</span>
+              </div>
+              <div className="tx-list">
+                {stats.topExpenses.map((tx) => (
+                  <div key={tx.id} className="tx-item">
+                    <div className="tx-avatar">{CAT_EMOJI[tx.category_slug ?? ''] ?? '🧾'}</div>
+                    <div className="tx-main">
+                      <div className="tx-title">{tx.note || tx.counterparty || 'Khoản chi'}</div>
+                      <div className="tx-sub">
+                        <span>{tx.account_name}</span>
+                        <span>•</span>
+                        <span>{tx.category_name ?? 'Khác'}</span>
+                      </div>
+                      {typeof tx.balance_after_vnd === 'number' && (
+                        <div
+                          style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
+                          className="num"
+                        >
+                          Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                        </div>
+                      )}
+                    </div>
+                    <div className="tx-amount-col">
+                      <div className="tx-amount expense">-{formatVnd(tx.net_amount_vnd)}</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                        {formatShortDateTime(tx.occurred_at)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+};
