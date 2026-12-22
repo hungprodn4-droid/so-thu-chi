@@ -10,6 +10,7 @@ import { getDb } from './db/schema.ts';
 import { authRouter } from './routes/auth.ts';
 import { debtsRouter } from './routes/debts.ts';
 import { financeRouter } from './routes/finance.ts';
+import { gmailRouter } from './routes/gmail.ts';
 import { webhooksRouter } from './routes/webhooks.ts';
 
 export function createApp() {
@@ -79,6 +80,7 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   app.use('/api/finance/debts', debtsRouter);
   app.use('/api/finance', financeRouter);
+  app.use('/api/gmail', gmailRouter);
   app.use('/api/webhooks', webhooksRouter);
 
   // Serve built Vite PWA static files in production (single URL for friends on iPhone & Android!)

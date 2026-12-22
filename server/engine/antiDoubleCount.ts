@@ -24,6 +24,7 @@ export interface IngestTransactionInput {
   isTransferHint?: boolean;
   isRefundHint?: boolean;
   forceConfirmed?: boolean;
+  skipBalanceUpdate?: boolean;
 }
 
 export interface IngestResult {
@@ -302,43 +303,53 @@ export function ingestAndCleanTransaction(
     );
 
     // 5. Update Account Balance accurately & save historical balance_after_vnd snapshot
-    let balanceAfterSnapshot: number | null = null;
-    if (typeof input.balanceAfterVnd === 'number' && input.balanceAfterVnd >= 0) {
-      balanceAfterSnapshot = Math.round(input.balanceAfterVnd);
-      db.prepare('UPDATE accounts SET balance_vnd = ? WHERE id = ? AND user_id = ?').run(
-        balanceAfterSnapshot,
-        resolved.accountId,
-        input.userId
-      );
-    } else if (input.direction !== 'TRANSFER') {
-      const delta =
-        input.direction === 'INCOME'
-          ? Math.round(input.amountVnd)
-          : -Math.round(input.amountVnd);
-      db.prepare(
-        'UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ? AND user_id = ?'
-      ).run(delta, resolved.accountId, input.userId);
-      const updatedAcc = db
-        .prepare('SELECT balance_vnd FROM accounts WHERE id = ? AND user_id = ?')
-        .get(resolved.accountId, input.userId) as { balance_vnd: number } | undefined;
-      if (updatedAcc) {
-        balanceAfterSnapshot = updatedAcc.balance_vnd;
+    if (input.skipBalanceUpdate) {
+      if (typeof input.balanceAfterVnd === 'number' && input.balanceAfterVnd >= 0) {
+        db.prepare('UPDATE transactions SET balance_after_vnd = ? WHERE id = ? AND user_id = ?').run(
+          Math.round(input.balanceAfterVnd),
+          txId,
+          input.userId
+        );
       }
     } else {
-      const currentAcc = db
-        .prepare('SELECT balance_vnd FROM accounts WHERE id = ? AND user_id = ?')
-        .get(resolved.accountId, input.userId) as { balance_vnd: number } | undefined;
-      if (currentAcc) {
-        balanceAfterSnapshot = currentAcc.balance_vnd;
+      let balanceAfterSnapshot: number | null = null;
+      if (typeof input.balanceAfterVnd === 'number' && input.balanceAfterVnd >= 0) {
+        balanceAfterSnapshot = Math.round(input.balanceAfterVnd);
+        db.prepare('UPDATE accounts SET balance_vnd = ? WHERE id = ? AND user_id = ?').run(
+          balanceAfterSnapshot,
+          resolved.accountId,
+          input.userId
+        );
+      } else if (input.direction !== 'TRANSFER') {
+        const delta =
+          input.direction === 'INCOME'
+            ? Math.round(input.amountVnd)
+            : -Math.round(input.amountVnd);
+        db.prepare(
+          'UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ? AND user_id = ?'
+        ).run(delta, resolved.accountId, input.userId);
+        const updatedAcc = db
+          .prepare('SELECT balance_vnd FROM accounts WHERE id = ? AND user_id = ?')
+          .get(resolved.accountId, input.userId) as { balance_vnd: number } | undefined;
+        if (updatedAcc) {
+          balanceAfterSnapshot = updatedAcc.balance_vnd;
+        }
+      } else {
+        const currentAcc = db
+          .prepare('SELECT balance_vnd FROM accounts WHERE id = ? AND user_id = ?')
+          .get(resolved.accountId, input.userId) as { balance_vnd: number } | undefined;
+        if (currentAcc) {
+          balanceAfterSnapshot = currentAcc.balance_vnd;
+        }
       }
-    }
 
-    if (balanceAfterSnapshot !== null) {
-      db.prepare('UPDATE transactions SET balance_after_vnd = ? WHERE id = ? AND user_id = ?').run(
-        balanceAfterSnapshot,
-        txId,
-        input.userId
-      );
+      if (balanceAfterSnapshot !== null) {
+        db.prepare('UPDATE transactions SET balance_after_vnd = ? WHERE id = ? AND user_id = ?').run(
+          balanceAfterSnapshot,
+          txId,
+          input.userId
+        );
+      }
     }
   });
 

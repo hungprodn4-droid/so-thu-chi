@@ -235,4 +235,17 @@ export function initializeSchema(db: DbInstance): void {
   if (!txColNames.has('balance_after_vnd')) {
     db.exec('ALTER TABLE transactions ADD COLUMN balance_after_vnd INTEGER');
   }
+
+  // Safe migration for encrypted Gmail IMAP receipt scanner settings on users
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  const userColNames = new Set(userCols.map((c) => c.name));
+  if (!userColNames.has('gmail_email')) {
+    db.exec('ALTER TABLE users ADD COLUMN gmail_email TEXT');
+  }
+  if (!userColNames.has('gmail_app_password_enc')) {
+    db.exec('ALTER TABLE users ADD COLUMN gmail_app_password_enc TEXT');
+  }
+  if (!userColNames.has('gmail_last_sync_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN gmail_last_sync_at TEXT');
+  }
 }

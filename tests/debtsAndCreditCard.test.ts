@@ -344,4 +344,66 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(txNov12.balance_after_vnd).toBe(650000);
     expect(txNov10.balance_after_vnd).toBe(800000);
   });
+
+  it('parses real MB Bank eBanking transfer and MB Credit Card Gmail HTML receipts accurately', async () => {
+    const { parseBankEmailReceipt } = await import('../server/engine/emailReceiptParser.ts');
+    const { encryptSecret, decryptSecret } = await import('../server/utils/crypto.ts');
+
+    // Verify AES-256-GCM App Password encryption roundtrip
+    const enc = encryptSecret('abcd efgh ijkl mnop');
+    expect(enc).not.toContain('abcd');
+    expect(decryptSecret(enc)).toBe('abcd efgh ijkl mnop');
+
+    // 1. MB Bank eBanking transfer email (exact format from user screenshot 1)
+    const mbTransferHtml = `
+      <table>
+        <tr><td>Ngày, giờ giao dịch</td><td>22-12-2026 11:10:55</td></tr>
+        <tr><td>Loại giao dịch</td><td>Chuyển tiền nhanh ngoài MB</td></tr>
+        <tr><td>Số tham chiếu</td><td>26122211100970741</td></tr>
+        <tr><td>Tài khoản trích nợ</td><td>NGUYEN MANH HUNG - 0905569612 (VND)</td></tr>
+        <tr><td>Người thụ hưởng</td><td>NANG MACRAME HANDMADE_NGUYEN THI THUY LINH - PMC253XXXXXXXXXX0083</td></tr>
+        <tr><td>Số tiền giao dịch</td><td>(VND) 17,000.00</td></tr>
+        <tr><td>Nội dung chuyển tiền</td><td>NGUYEN MANH HUNG chuyen tien</td></tr>
+        <tr><td>Tình trạng</td><td>Giao dịch thành công</td></tr>
+      </table>
+    `;
+    const r1 = parseBankEmailReceipt({
+      from: 'mbebanking@mbbank.com.vn',
+      subject: 'Thong bao giao dich thanh cong',
+      htmlBody: mbTransferHtml,
+      userId: 'u_test',
+    });
+    expect(r1).not.toBeNull();
+    expect(r1?.institutionId).toBe('mb');
+    expect(r1?.direction).toBe('EXPENSE');
+    expect(r1?.amountVnd).toBe(17000);
+    expect(r1?.accountHint).toBe('9612');
+    expect(r1?.counterparty).toContain('NANG MACRAME HANDMADE');
+    expect(r1?.occurredAt).toBe('2026-12-22T04:10:55.000Z');
+
+    // 2. MB Bank Credit Card email (exact format from user screenshot 2)
+    const mbCardHtml = `
+      <p>Ngân hàng TMCP Quân đội (MB) xin thông báo thông tin giao dịch thẻ của Quý khách như sau:</p>
+      <table>
+        <tr><td>Thông tin thẻ</td><td>356433.....1815</td></tr>
+        <tr><td>Hạn mức tín dụng còn lại</td><td>22,840,437 VND</td></tr>
+        <tr><td>Giao dịch gần nhất</td><td>-75,000 VND</td></tr>
+        <tr><td>Ngày, giờ giao dịch</td><td>2026-12-18 12:35:29</td></tr>
+        <tr><td>Nội dung</td><td>Giao dịch chi tiêu tại SHOPEEPAY1</td></tr>
+      </table>
+    `;
+    const r2 = parseBankEmailReceipt({
+      from: 'mbebanking@mbbank.com.vn',
+      subject: 'Thong bao giao dich the MB',
+      htmlBody: mbCardHtml,
+      userId: 'u_test',
+    });
+    expect(r2).not.toBeNull();
+    expect(r2?.institutionId).toBe('credit_card');
+    expect(r2?.direction).toBe('EXPENSE');
+    expect(r2?.amountVnd).toBe(75000);
+    expect(r2?.accountHint).toBe('1815');
+    expect(r2?.counterparty).toBe('SHOPEEPAY1');
+    expect(r2?.occurredAt).toBe('2026-12-18T05:35:29.000Z');
+  });
 });

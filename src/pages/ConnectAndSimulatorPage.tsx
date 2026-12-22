@@ -9,6 +9,7 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import { GmailScannerCard } from '../components/GmailScannerCard.tsx';
 import { apiFetch, getStoredToken } from '../lib/api.ts';
 import {
   APP_BUILD_ID,
@@ -313,6 +314,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           </button>
         </div>
       </section>
+
+      {/* Gmail Bank Receipt Auto-Scanner */}
+      <GmailScannerCard
+        defaultEmail={user.email}
+        onRefreshFinance={onRefreshFinance}
+        onNotify={onNotify}
+      />
 
       {/* Live Bank Notification Simulator for Instant Verification */}
       <section className="surface-card">
