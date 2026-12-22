@@ -10,6 +10,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiFetch, getStoredToken } from '../lib/api.ts';
+import {
+  APP_BUILD_ID,
+  checkServerBuildAndAutoReload,
+  forceRefreshApp,
+} from '../lib/pwaAutoUpdate.ts';
 import type { UserProfile } from '../types.ts';
 
 interface ConnectAndSimulatorPageProps {
@@ -172,16 +177,64 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
     }
   };
 
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await checkServerBuildAndAutoReload();
+      if (!res.updated) {
+        onNotify(`Đang ở bản mới nhất (${APP_BUILD_ID}) — đang làm sạch bộ nhớ đệm...`);
+        window.setTimeout(() => {
+          void forceRefreshApp();
+        }, 450);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   return (
     <>
       <div className="page-title-row">
         <div>
-          <h1 className="page-h1">Tự động hóa & Chia sẻ Bạn bè</h1>
+          <h1 className="page-h1">Tự động hóa & Tiện ích</h1>
           <p className="page-subtitle">
-            Cài lên iPhone & Android • Webhook • Telegram Bot • Giả lập thông báo
+            Tự động cập nhật • Webhook • Telegram Bot • Giả lập thông báo
           </p>
         </div>
       </div>
+
+      {/* Zero-Touch Auto-Update Status & 1-Tap Force Refresh */}
+      <section
+        className="surface-card"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+            Phiên bản app: <span className="tx-badge num">{APP_BUILD_ID}</span>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+            Tự động nhận bản mới mỗi khi mở app (dữ liệu luôn giữ nguyên).
+          </div>
+        </div>
+        <button
+          id="force-update-app-btn"
+          type="button"
+          className="secondary-btn"
+          disabled={checkingUpdate}
+          onClick={() => void handleCheckUpdate()}
+          style={{ flexShrink: 0 }}
+        >
+          <RefreshCw size={14} />
+          {checkingUpdate ? 'Đang tải...' : 'Làm mới app'}
+        </button>
+      </section>
 
       {/* Live Bank Notification Simulator for Instant Verification */}
       <section className="surface-card">

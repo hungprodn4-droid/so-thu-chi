@@ -230,4 +230,14 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(parseMoneyDigits('1,000,000,000')).toBe(1000000000);
     expect(parseMoneyDigits('450,000')).toBe(450000);
   });
+
+  it('exposes buildId with no-store Cache-Control on /api/health for zero-touch mobile PWA auto-update', async () => {
+    const app = createApp();
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ok');
+    expect(typeof res.body.buildId).toBe('string');
+    expect(res.body.buildId.length).toBeGreaterThan(0);
+    expect(res.headers['cache-control']).toContain('no-store');
+  });
 });

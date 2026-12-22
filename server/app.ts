@@ -27,10 +27,34 @@ export function createApp() {
     });
   }
 
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const readBuildVersion = () => {
+    try {
+      const versionFile = path.join(distDir, 'version.json');
+      if (fs.existsSync(versionFile)) {
+        const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8')) as {
+          buildId?: string;
+          builtAt?: string;
+        };
+        return {
+          buildId: parsed.buildId || 'dev',
+          builtAt: parsed.builtAt || null,
+        };
+      }
+    } catch {
+      // fallback below
+    }
+    return { buildId: 'dev', builtAt: null };
+  };
+
   app.get('/api/health', (_req, res) => {
+    const ver = readBuildVersion();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
       status: 'ok',
       service: 'spendguard-pwa',
+      buildId: ver.buildId,
+      builtAt: ver.builtAt,
       timestamp: new Date().toISOString(),
     });
   });
@@ -41,14 +65,34 @@ export function createApp() {
   app.use('/api/webhooks', webhooksRouter);
 
   // Serve built Vite PWA static files in production (single URL for friends on iPhone & Android!)
-  const distDir = path.resolve(process.cwd(), 'dist');
   if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'version.json' ||
+            base === 'manifest.webmanifest'
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
