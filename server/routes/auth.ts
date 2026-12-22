@@ -47,7 +47,7 @@ function setAuthCookie(res: Response, token: string): void {
   });
 }
 
-function serializeUserResponse(userId: string) {
+export function serializeUserResponse(userId: string) {
   const db = getDb();
   const user = db
     .prepare(

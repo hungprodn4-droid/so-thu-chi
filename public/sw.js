@@ -41,6 +41,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (
+    url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
     url.pathname === '/sw.js' ||
     url.pathname === '/version.json'
@@ -48,31 +49,70 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML navigation requests: always bypass browser HTTP cache so new JS bundle hashes load immediately
-  if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+  // Hashed Vite assets (/assets/*): Cache-First for instant <30ms mobile startup!
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      fetch(new Request(req.url, { cache: 'no-store' }))
-        .then((networkResp) => {
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((networkResp) => {
+          if (networkResp && networkResp.status === 200) {
+            const cloned = networkResp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, cloned));
+          }
+          return networkResp;
+        });
+      })
+    );
+    return;
+  }
+
+  // App shell HTML (/) — Stale-While-Revalidate for instant launch (pwaAutoUpdate checks /api/health in background!)
+  if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    // Bypass cache only when explicitly force-reloading via ?_v=...
+    if (url.searchParams.has('_v')) {
+      event.respondWith(
+        fetch(new Request(req.url, { cache: 'no-store' })).then((networkResp) => {
           if (networkResp && networkResp.status === 200) {
             const cloned = networkResp.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/', cloned));
           }
           return networkResp;
         })
-        .catch(() => caches.match('/').then((cached) => cached || caches.match(req)))
+      );
+      return;
+    }
+
+    event.respondWith(
+      caches.match('/').then((cached) => {
+        const networkFetch = fetch(new Request('/', { cache: 'no-store' }))
+          .then((networkResp) => {
+            if (networkResp && networkResp.status === 200) {
+              const cloned = networkResp.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put('/', cloned));
+            }
+            return networkResp;
+          })
+          .catch(() => cached);
+
+        return cached || networkFetch;
+      })
     );
     return;
   }
 
+  // Other static files (icons, manifest): Stale-While-Revalidate
   event.respondWith(
-    fetch(req)
-      .then((networkResp) => {
-        if (networkResp && networkResp.status === 200 && url.origin === self.location.origin) {
-          const cloned = networkResp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, cloned));
-        }
-        return networkResp;
-      })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('/')))
+    caches.match(req).then((cached) => {
+      const networkFetch = fetch(req)
+        .then((networkResp) => {
+          if (networkResp && networkResp.status === 200) {
+            const cloned = networkResp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, cloned));
+          }
+          return networkResp;
+        })
+        .catch(() => cached);
+      return cached || networkFetch;
+    })
   );
 });

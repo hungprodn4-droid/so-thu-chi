@@ -406,4 +406,24 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(r2?.counterparty).toBe('SHOPEEPAY1');
     expect(r2?.occurredAt).toBe('2026-12-18T05:35:29.000Z');
   });
+
+  it('serves user, wallets, summary, and recentTransactions in 1 single /api/finance/init call', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'fastboot@friends.vn',
+      password: 'password123',
+      displayName: 'Fast Boot',
+      withSampleData: true,
+    });
+    const res = await request(app)
+      .get('/api/finance/init')
+      .set('Authorization', `Bearer ${reg.body.token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.user.email).toBe('fastboot@friends.vn');
+    expect(res.body.workspaces.length).toBeGreaterThan(0);
+    expect(res.body.summary).toBeTruthy();
+    expect(Array.isArray(res.body.recentTransactions)).toBe(true);
+    expect(res.body.recentTransactions.length).toBeGreaterThan(0);
+    expect(typeof res.body.recentTransactions[0].balance_after_vnd).toBe('number');
+  });
 });

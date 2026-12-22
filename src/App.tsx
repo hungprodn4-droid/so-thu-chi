@@ -33,24 +33,69 @@ import type {
 
 type TabKey = 'home' | 'stats' | 'review' | 'debts' | 'ledger' | 'plan' | 'connect';
 
+const INSTANT_CACHE_KEY = 'stc_instant_snapshot_v1';
+
+interface InstantSnapshot {
+  user: UserProfile;
+  workspaces: Workspace[];
+  activeWorkspaceId: string;
+  accounts: Account[];
+  categories: Category[];
+  commitments: Commitment[];
+  autoRules: AutoRule[];
+  debts: DebtItem[];
+  summary: SafeToSpendSummary | null;
+  recentTransactions: TransactionItem[];
+}
+
+function readInstantSnapshot(): InstantSnapshot | null {
+  try {
+    const raw = localStorage.getItem(INSTANT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as InstantSnapshot;
+    if (parsed?.user?.id && Array.isArray(parsed.workspaces)) return parsed;
+  } catch {
+    // ignore corrupt cache
+  }
+  return null;
+}
+
+function writeInstantSnapshot(snap: InstantSnapshot | null): void {
+  try {
+    if (!snap) {
+      localStorage.removeItem(INSTANT_CACHE_KEY);
+    } else {
+      localStorage.setItem(INSTANT_CACHE_KEY, JSON.stringify(snap));
+    }
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export const App: React.FC = () => {
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [booting, setBooting] = useState(true);
+  const initialSnap = React.useMemo(() => readInstantSnapshot(), []);
+
+  const [user, setUser] = useState<UserProfile | null>(initialSnap?.user ?? null);
+  const [booting, setBooting] = useState(!initialSnap);
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
     if (t === 'stats' || t === 'review' || t === 'debts' || t === 'ledger' || t === 'plan' || t === 'connect') return t;
     return 'home';
   });
 
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [commitments, setCommitments] = useState<Commitment[]>([]);
-  const [autoRules, setAutoRules] = useState<AutoRule[]>([]);
-  const [debts, setDebts] = useState<DebtItem[]>([]);
-  const [summary, setSummary] = useState<SafeToSpendSummary | null>(null);
-  const [recentTransactions, setRecentTransactions] = useState<TransactionItem[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(initialSnap?.workspaces ?? []);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(
+    initialSnap?.activeWorkspaceId ?? ''
+  );
+  const [accounts, setAccounts] = useState<Account[]>(initialSnap?.accounts ?? []);
+  const [categories, setCategories] = useState<Category[]>(initialSnap?.categories ?? []);
+  const [commitments, setCommitments] = useState<Commitment[]>(initialSnap?.commitments ?? []);
+  const [autoRules, setAutoRules] = useState<AutoRule[]>(initialSnap?.autoRules ?? []);
+  const [debts, setDebts] = useState<DebtItem[]>(initialSnap?.debts ?? []);
+  const [summary, setSummary] = useState<SafeToSpendSummary | null>(initialSnap?.summary ?? null);
+  const [recentTransactions, setRecentTransactions] = useState<TransactionItem[]>(
+    initialSnap?.recentTransactions ?? []
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const sharedTextParam = (() => {
@@ -70,56 +115,49 @@ export const App: React.FC = () => {
 
   const loadFinanceData = useCallback(
     async (wsIdOverride?: string) => {
-      const boot = await apiFetch<{
-        workspaces: Workspace[];
-        accounts: Account[];
-        categories: Category[];
-        commitments: Commitment[];
-        autoRules: AutoRule[];
-        debts: DebtItem[];
-      }>('/api/finance/bootstrap');
+      const targetParam = wsIdOverride || activeWorkspaceId || '';
+      const query = targetParam ? `?workspaceId=${encodeURIComponent(targetParam)}` : '';
+      const data = await apiFetch<InstantSnapshot>(`/api/finance/init${query}`);
 
-      setWorkspaces(boot.workspaces);
-      setAccounts(boot.accounts);
-      setCategories(boot.categories);
-      setCommitments(boot.commitments);
-      setAutoRules(boot.autoRules);
-      setDebts(boot.debts ?? []);
-
-      const targetWsId =
-        wsIdOverride ||
-        (boot.workspaces.some((w) => w.id === activeWorkspaceId) ? activeWorkspaceId : '') ||
-        boot.workspaces[0]?.id ||
-        '';
-
-      if (!targetWsId) return;
-      if (targetWsId !== activeWorkspaceId) {
-        setActiveWorkspaceId(targetWsId);
-      }
-
-      const [dash, txRes] = await Promise.all([
-        apiFetch<{ summary: SafeToSpendSummary }>(
-          `/api/finance/dashboard?workspaceId=${encodeURIComponent(targetWsId)}`
-        ),
-        apiFetch<{ transactions: TransactionItem[] }>(
-          `/api/finance/transactions?workspaceId=${encodeURIComponent(targetWsId)}&limit=30`
-        ),
-      ]);
-
-      setSummary(dash.summary);
-      setRecentTransactions(txRes.transactions);
+      setUser(data.user);
+      setWorkspaces(data.workspaces);
+      setActiveWorkspaceId(data.activeWorkspaceId);
+      setAccounts(data.accounts);
+      setCategories(data.categories);
+      setCommitments(data.commitments);
+      setAutoRules(data.autoRules);
+      setDebts(data.debts ?? []);
+      setSummary(data.summary);
+      setRecentTransactions(data.recentTransactions ?? []);
+      writeInstantSnapshot(data);
     },
     [activeWorkspaceId]
   );
 
   useEffect(() => {
-    apiFetch<{ user: UserProfile }>('/api/auth/me')
-      .then(async (res) => {
-        setUser(res.user);
-        await loadFinanceData(res.user.workspaces[0]?.id);
+    const initWs = initialSnap?.activeWorkspaceId || '';
+    const query = initWs ? `?workspaceId=${encodeURIComponent(initWs)}` : '';
+    apiFetch<InstantSnapshot>(`/api/finance/init${query}`)
+      .then((data) => {
+        setUser(data.user);
+        setWorkspaces(data.workspaces);
+        setActiveWorkspaceId(data.activeWorkspaceId);
+        setAccounts(data.accounts);
+        setCategories(data.categories);
+        setCommitments(data.commitments);
+        setAutoRules(data.autoRules);
+        setDebts(data.debts ?? []);
+        setSummary(data.summary);
+        setRecentTransactions(data.recentTransactions ?? []);
+        writeInstantSnapshot(data);
       })
-      .catch(() => {
-        setUser(null);
+      .catch((err) => {
+        // Only kick to login on auth failure (keep cached UI visible if temporarily offline)
+        const msg = err instanceof Error ? err.message : '';
+        if (!initialSnap || /đăng nhập|401|hết hạn|chưa đăng nhập/i.test(msg)) {
+          writeInstantSnapshot(null);
+          setUser(null);
+        }
       })
       .finally(() => {
         setBooting(false);
@@ -157,6 +195,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore
     }
+    writeInstantSnapshot(null);
     setStoredToken(null);
     setUser(null);
     setSummary(null);

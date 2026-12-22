@@ -18,10 +18,102 @@ import { parseVietnameseExpenseText } from '../engine/vietnameseNlp.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import type { AuthedRequest } from '../middleware/auth.ts';
 import { generateId } from '../utils/crypto.ts';
+import { serializeUserResponse } from './auth.ts';
 
 export const financeRouter = Router();
 
 financeRouter.use(requireAuth);
+
+// Single-roundtrip fast startup endpoint (replaces 4 sequential calls on app launch!)
+financeRouter.get('/init', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+
+  const user = serializeUserResponse(userId);
+  const workspaces = db
+    .prepare(
+      'SELECT id, name, type, is_default, monthly_income_vnd FROM workspaces WHERE user_id = ? ORDER BY is_default DESC, created_at ASC'
+    )
+    .all(userId) as Array<{ id: string }>;
+
+  const requestedWsId =
+    typeof req.query.workspaceId === 'string' && req.query.workspaceId
+      ? req.query.workspaceId
+      : '';
+  const targetWsId =
+    (requestedWsId && workspaces.some((w) => w.id === requestedWsId) ? requestedWsId : '') ||
+    workspaces[0]?.id ||
+    '';
+
+  const accounts = db
+    .prepare(
+      'SELECT id, workspace_id, name, kind, institution_id, account_number_hint, balance_vnd, credit_limit_vnd, statement_day, due_day FROM accounts WHERE user_id = ? ORDER BY created_at ASC'
+    )
+    .all(userId);
+
+  const debts = db
+    .prepare('SELECT * FROM debts WHERE user_id = ? ORDER BY status ASC, created_at DESC')
+    .all(userId);
+
+  const categories = db
+    .prepare(
+      'SELECT id, workspace_id, slug, name, kind, icon, color, monthly_budget_vnd FROM categories WHERE user_id = ? ORDER BY kind ASC, name ASC'
+    )
+    .all(userId);
+
+  const commitments = db
+    .prepare('SELECT * FROM commitments WHERE user_id = ? ORDER BY kind ASC, created_at ASC')
+    .all(userId);
+
+  const autoRules = db
+    .prepare(
+      `SELECT r.*, c.name as category_name
+       FROM auto_rules r
+       JOIN categories c ON c.id = r.category_id
+       WHERE r.user_id = ?
+       ORDER BY r.hit_count DESC, r.created_at DESC`
+    )
+    .all(userId);
+
+  const summary = targetWsId
+    ? computeSafeToSpendDashboard(db, { userId, workspaceId: targetWsId })
+    : null;
+
+  const txRows = targetWsId
+    ? (db
+        .prepare(
+          `SELECT
+             t.*,
+             a.name as account_name,
+             a.kind as account_kind,
+             c.name as category_name,
+             c.slug as category_slug,
+             c.color as category_color
+           FROM transactions t
+           JOIN accounts a ON a.id = t.account_id
+           LEFT JOIN categories c ON c.id = t.category_id
+           WHERE t.user_id = ? AND t.workspace_id = ? AND t.review_status != 'IGNORED'
+           ORDER BY t.occurred_at DESC, t.created_at DESC
+           LIMIT 30`
+        )
+        .all(userId, targetWsId) as Array<Record<string, unknown>>)
+    : [];
+
+  const recentTransactions = attachHistoricalBalances(db, userId, txRows);
+
+  res.json({
+    user,
+    workspaces,
+    activeWorkspaceId: targetWsId,
+    accounts,
+    categories,
+    commitments,
+    autoRules,
+    debts,
+    summary,
+    recentTransactions,
+  });
+});
 
 financeRouter.get('/bootstrap', (req: AuthedRequest, res) => {
   const db = getDb();
