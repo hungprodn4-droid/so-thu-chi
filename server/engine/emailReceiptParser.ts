@@ -17,28 +17,130 @@ export interface ParsedEmailReceipt {
   rawSnippet: string;
 }
 
-/**
- * Converts HTML email markup into clean line-structured plain text
- * preserving table cell separation (`Label\tValue` or `Label: Value`).
- */
-export function htmlToCleanText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<\/(tr|p|div|li|h[1-6]|br)\s*>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(td|th)\s*>/gi, '  |  ')
-    .replace(/<[^>]+>/g, ' ')
+export function stripVietnameseDiacritics(str: string): string {
+  return str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D');
+}
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : ' ';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const cp = Number.parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : ' ';
+    })
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+    .replace(/&apos;/gi, "'");
+}
+
+function stripTagsInline(fragment: string): string {
+  return decodeHtmlEntities(
+    fragment
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Converts HTML email markup into clean line-structured text.
+ * Handles MB Bank & VN bank HTML tables with empty spacer <td></td> cells,
+ * nested <p>/<div>/<span> inside <td>, and numeric HTML entities (&#7889;).
+ */
+export function htmlToCleanText(html: string): string {
+  let working = html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ');
+
+  // Convert leaf <tr>...</tr> rows (containing no nested <tr) into single clean `cell1 | cell2` lines
+  let prev = '';
+  let guard = 0;
+  while (working !== prev && guard < 6) {
+    prev = working;
+    guard += 1;
+    working = working.replace(/<tr\b[^>]*>((?:(?!<tr\b)[\s\S])*?)<\/tr>/gi, (_row, inner: string) => {
+      const cells: string[] = [];
+      const cellRe = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = cellRe.exec(inner)) !== null) {
+        const cleanCell = stripTagsInline(m[1]);
+        if (cleanCell) cells.push(cleanCell);
+      }
+      if (cells.length === 0) return '\n';
+      return `\n${cells.join('  |  ')}\n`;
+    });
+  }
+
+  return decodeHtmlEntities(
+    working
+      .replace(/<\/(p|div|li|h[1-6]|table|section)\s*>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(td|th)\s*>/gi, '  |  ')
+      .replace(/<[^>]+>/g, ' ')
+  )
     .replace(/[ \t]+/g, ' ')
     .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/**
+ * Strips default bank boilerplate such as "NGUYEN MANH HUNG chuyen tien"
+ * while keeping the user's real transfer note as-is (including without diacritics).
+ */
+export function cleanTransferContent(rawNote: string, senderNameHint?: string): string {
+  let text = rawNote.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  // 1. If we know the sender's account holder name (e.g. "NGUYEN MANH HUNG"), strip "<NAME> chuyen tien/khoan"
+  if (senderNameHint) {
+    const cleanSender = stripVietnameseDiacritics(senderNameHint)
+      .replace(/[^a-zA-Z\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleanSender.length >= 4) {
+      const escaped = cleanSender
+        .split(' ')
+        .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('\\s+');
+      const reExact = new RegExp(
+        `${escaped}\\s*(?:chuyen\\s*tien(?:\\s*nhanh)?|chuyen\\s*khoan|ck)?`,
+        'gi'
+      );
+      text = text.replace(reExact, ' ');
+    }
+  }
+
+  // 2. Strip generic Vietnamese bank boilerplate "<FULL UPPERCASE NAME> chuyen tien/khoan"
+  text = text.replace(
+    /\b[A-Z]{2,}(?:\s+[A-Z]{2,}){1,4}\s+chuyen\s*(?:tien(?:\s*nhanh)?|khoan)\b/gi,
+    ' '
+  );
+
+  // Also strip standalone leading/trailing "chuyen tien" if something else remains or it's all that's left
+  text = text
+    .replace(/^[\s\-:._,|/]+|[\s\-:._,|/]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (/^(?:chuyen\s*tien(?:\s*nhanh)?|chuyen\s*khoan|ck)$/i.test(stripVietnameseDiacritics(text))) {
+    return '';
+  }
+
+  return text;
 }
 
 /**
@@ -46,16 +148,14 @@ export function htmlToCleanText(html: string): string {
  */
 export function parseEmailVndAmount(raw: string): number | null {
   const cleaned = raw.trim();
-  // Match optional decimal `.00` at the end (e.g. `17,000.00` or `1,250,000.00`)
   const m = cleaned.match(/([0-9][0-9.,\s]*)(?:\.\d{1,2})?(?!\d)/);
   if (!m) return null;
 
   let numStr = m[0].trim();
-  // Strip trailing `.00` or `,00` cents when the separator before last 2 digits is followed by exactly 2 digits
+  // Strip trailing `.00` or `,00` cents when followed by exactly 2 digits
   if (/[.,]\d{2}$/.test(numStr) && numStr.length > 3) {
     const beforeSep = numStr.slice(0, -3);
     if (/[0-9][.,][0-9]{3}/.test(beforeSep) || /^\d{1,3}$/.test(beforeSep)) {
-      // Check if `.00` is decimal cents vs Vietnamese thousand separator (thousand separator always has 3 digits!)
       numStr = beforeSep;
     }
   }
@@ -105,21 +205,58 @@ export function parseVietnamDateTimeToIso(raw: string, fallbackIso?: string): st
   return fallbackIso ?? new Date().toISOString();
 }
 
-function extractFieldValue(text: string, labelPatterns: string[]): string | undefined {
-  for (const label of labelPatterns) {
-    const re = new RegExp(
-      `(?:^|\\n)\\s*${label}\\s*(?:[:|]+|\\s{2,}|\\t|\\s*\\|\\s*)\\s*([^\\n|]+)`,
-      'i'
-    );
-    const m = text.match(re);
-    if (m?.[1]?.trim()) {
-      return m[1].trim();
-    }
-    // Also handle 2-line table layout where label is on one line and value is on the next non-empty line
-    const reMultiline = new RegExp(`(?:^|\\n)\\s*${label}\\s*:?\\s*\\n\\s*([^\\n|]+)`, 'i');
-    const m2 = text.match(reMultiline);
-    if (m2?.[1]?.trim()) {
-      return m2[1].trim();
+/**
+ * Diacritic-insensitive field extractor supporting:
+ * - Same-line table rows: `Label | Value`, `Label | | Value`, `Label: Value`
+ * - Multi-line div/p layouts: `Label\nValue` (ignoring stray `|` or empty lines)
+ */
+function extractFieldValue(text: string, labelPatternsNoAccent: string[]): string | undefined {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && l !== '|');
+
+  for (const label of labelPatternsNoAccent) {
+    const labelRe = new RegExp(`^${label}\\s*:?$`, 'i');
+    const inlineRe = new RegExp(`^${label}\\s*(?:[:|]+|\\s{2,}|\\t)\\s*(.+)$`, 'i');
+
+    for (let i = 0; i < lines.length; i++) {
+      const rawLine = lines[i];
+      // Split by pipe cells first if present
+      if (rawLine.includes('|')) {
+        const cells = rawLine
+          .split('|')
+          .map((c) => c.trim())
+          .filter(Boolean);
+        for (let cIdx = 0; cIdx < cells.length; cIdx++) {
+          const cellNoAcc = stripVietnameseDiacritics(cells[cIdx]);
+          if (labelRe.test(cellNoAcc) && cells[cIdx + 1]) {
+            return cells.slice(cIdx + 1).join(' ').trim();
+          }
+          const inlineCell = cellNoAcc.match(inlineRe);
+          if (inlineCell?.[1]) {
+            const offset = cells[cIdx].length - inlineCell[1].length;
+            const origVal = offset >= 0 ? cells[cIdx].slice(offset).trim() : inlineCell[1].trim();
+            if (origVal) return origVal;
+          }
+        }
+      }
+
+      const lineNoAcc = stripVietnameseDiacritics(rawLine);
+      const inlineMatch = lineNoAcc.match(inlineRe);
+      if (inlineMatch?.[1]) {
+        const cleanedVal = inlineMatch[1].replace(/^[\s|:]+/, '').trim();
+        if (cleanedVal) {
+          // Recover original Vietnamese characters from rawLine using matching suffix length
+          const rawVal = rawLine.slice(Math.max(0, rawLine.length - inlineMatch[1].length)).replace(/^[\s|:]+/, '').trim();
+          return rawVal || cleanedVal;
+        }
+      }
+
+      if (labelRe.test(lineNoAcc) && i + 1 < lines.length) {
+        const nextLine = lines[i + 1].replace(/^[\s|:]+/, '').trim();
+        if (nextLine) return nextLine;
+      }
     }
   }
   return undefined;
@@ -141,50 +278,46 @@ export function parseBankEmailReceipt(input: {
   userId: string;
 }): ParsedEmailReceipt | null {
   const fromLower = (input.from ?? '').toLowerCase();
-  const subjectLower = (input.subject ?? '').toLowerCase();
+  const subjectNoAcc = stripVietnameseDiacritics(input.subject ?? '').toLowerCase();
 
-  const combinedText = [
-    input.textBody?.trim() || '',
-    input.htmlBody ? htmlToCleanText(input.htmlBody) : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  // Prefer clean HTML table extraction first (since bank emails often have broken plain-text fallbacks)
+  const htmlClean = input.htmlBody ? htmlToCleanText(input.htmlBody) : '';
+  const textClean = input.textBody?.trim() || '';
+  const combinedText = [htmlClean, textClean].filter(Boolean).join('\n');
 
   if (!combinedText) return null;
 
-  // Ignore failed / OTP / promotional emails immediately
+  const combinedNoAcc = stripVietnameseDiacritics(combinedText).toLowerCase();
+
+  // Ignore failed / OTP / pure promotional emails immediately
   if (
-    /giao dịch không thành công|giao dịch thất bại|mã otp|xác thực otp|khuyến mãi|ưu đãi/i.test(
-      `${input.subject}\n${combinedText}`
+    /giao dich khong thanh cong|giao dich that bai|ma otp|xac thuc otp|khuyen mai|uu dai/i.test(
+      `${subjectNoAcc}\n${combinedNoAcc}`
     ) &&
-    !/giao dịch thành công|giao dịch gần nhất/i.test(combinedText)
+    !/giao dich thanh cong|giao dich gan nhat|so tien giao dich/i.test(combinedNoAcc)
   ) {
     return null;
   }
 
   const isMbEmail =
     fromLower.includes('mbbank') ||
-    /mb ebanking|ngân hàng tmcp quân đội \(mb\)|ngan hang tmcp quan doi/i.test(combinedText);
+    /mb ebanking|ngan hang tmcp quan doi|dich vu the cua mb/i.test(combinedNoAcc);
 
   // =========================================================================
   // 1. MB BANK CREDIT CARD EMAIL RECEIPT
-  // Example:
-  //   Thông tin thẻ: 356433.....1815
-  //   Hạn mức tín dụng còn lại: 22,840,437 VND
-  //   Giao dịch gần nhất: -75,000 VND
-  //   Ngày, giờ giao dịch: 2026-12-18 12:35:29
-  //   Nội dung: Giao dịch chi tiêu tại SHOPEEPAY1
   // =========================================================================
-  if (isMbEmail && /thông tin thẻ|thong tin the|giao dịch gần nhất|giao dich gan nhat/i.test(combinedText)) {
-    const cardInfo = extractFieldValue(combinedText, ['Thông tin thẻ', 'Thong tin the']);
-    const latestTxRaw = extractFieldValue(combinedText, ['Giao dịch gần nhất', 'Giao dich gan nhat']);
-    const dateRaw = extractFieldValue(combinedText, ['Ngày,\\s*giờ giao dịch', 'Ngay,\\s*gio giao dich', 'Thời gian']);
-    const noteRaw = extractFieldValue(combinedText, ['Nội dung', 'Noi dung']);
+  if (isMbEmail && /thong tin the|giao dich gan nhat/i.test(combinedNoAcc)) {
+    const cardInfo = extractFieldValue(combinedText, ['thong tin the']);
+    const latestTxRaw = extractFieldValue(combinedText, ['giao dich gan nhat']);
+    const dateRaw = extractFieldValue(combinedText, ['ngay,\\s*gio giao dich', 'ngay gio giao dich', 'thoi gian']);
+    const noteRaw = extractFieldValue(combinedText, ['noi dung']);
 
     if (latestTxRaw) {
       const amountVnd = parseEmailVndAmount(latestTxRaw);
       if (amountVnd && amountVnd > 0) {
-        const isIncome = /^\s*\+/.test(latestTxRaw) || /hoàn tiền|hoan tien|thanh toán dư nợ/i.test(noteRaw ?? '');
+        const noteNoAcc = stripVietnameseDiacritics(noteRaw ?? '').toLowerCase();
+        const isIncome =
+          /^\s*\+/.test(latestTxRaw) || /hoan tien|thanh toan du no/i.test(noteNoAcc);
         const direction: 'EXPENSE' | 'INCOME' = isIncome ? 'INCOME' : 'EXPENSE';
         const accountHint = extractLast4Digits(cardInfo);
         const occurredAt = dateRaw
@@ -218,66 +351,57 @@ export function parseBankEmailReceipt(input: {
 
   // =========================================================================
   // 2. MB BANK eBANKING TRANSFER RECEIPT
-  // Example:
-  //   Ngày, giờ giao dịch: 22-12-2026 11:10:55
-  //   Loại giao dịch: Chuyển tiền nhanh ngoài MB
-  //   Số tham chiếu: 26122211100970741
-  //   Tài khoản trích nợ: NGUYEN MANH HUNG - 0905569612 (VND)
-  //   Người thụ hưởng: NANG MACRAME HANDMADE_NGUYEN THI THUY LINH - PMC253...0083
-  //   Số tiền giao dịch: (VND) 17,000.00
-  //   Nội dung chuyển tiền: NGUYEN MANH HUNG chuyen tien
-  //   Tình trạng: Giao dịch thành công
   // =========================================================================
   if (
     isMbEmail &&
-    (/số tiền giao dịch|so tien giao dich/i.test(combinedText) ||
-      /tài khoản trích nợ|tai khoan trich no/i.test(combinedText))
+    (/so tien giao dich|tai khoan trich no|nguoi thu huong|so tham chieu/i.test(combinedNoAcc) ||
+      subjectNoAcc.includes('thong bao giao dich thanh cong'))
   ) {
-    const statusRaw = extractFieldValue(combinedText, ['Tình trạng', 'Tinh trang']);
-    if (statusRaw && !/thành công|thanh cong|success/i.test(statusRaw)) {
-      return null;
+    const statusRaw = extractFieldValue(combinedText, ['tinh trang', 'trang thai']);
+    if (statusRaw) {
+      const stNoAcc = stripVietnameseDiacritics(statusRaw).toLowerCase();
+      if (/that bai|khong thanh cong|fail|huy/i.test(stNoAcc)) {
+        return null;
+      }
     }
 
-    const amountRaw = extractFieldValue(combinedText, [
-      'Số tiền giao dịch',
-      'So tien giao dich',
-      'Số tiền',
-      'So tien',
-    ]);
+    const amountRaw =
+      extractFieldValue(combinedText, ['so tien giao dich', 'so tien chuyen', 'so tien']) ??
+      combinedText.match(/\(VND\)\s*([0-9][0-9.,]+(?:\.\d{2})?)/i)?.[0];
     const amountVnd = amountRaw ? parseEmailVndAmount(amountRaw) : null;
 
     if (amountVnd && amountVnd > 0) {
       const dateRaw = extractFieldValue(combinedText, [
-        'Ngày,\\s*giờ giao dịch',
-        'Ngay,\\s*gio giao dich',
-        'Thời gian',
-        'Thoi gian',
+        'ngay,\\s*gio giao dich',
+        'ngay gio giao dich',
+        'thoi gian',
+        'ngay nhap lenh',
       ]);
-      const txTypeRaw = extractFieldValue(combinedText, ['Loại giao dịch', 'Loai giao dich']);
-      const refRaw = extractFieldValue(combinedText, ['Số tham chiếu', 'So tham chieu']);
+      const txTypeRaw = extractFieldValue(combinedText, ['loai giao dich']);
+      const refRaw = extractFieldValue(combinedText, ['so tham chieu', 'ma giao dich']);
       const debitAccRaw = extractFieldValue(combinedText, [
-        'Tài khoản trích nợ',
-        'Tai khoan trich no',
-        'Tài khoản nguồn',
+        'tai khoan trich no',
+        'tai khoan nguon',
+        'tai khoan chuyen',
       ]);
       const beneficiaryRaw = extractFieldValue(combinedText, [
-        'Người thụ hưởng',
-        'Nguoi thu huong',
-        'Tên người thụ hưởng',
+        'nguoi thu huong',
+        'ten nguoi thu huong',
+        'tai khoan thu huong',
       ]);
       const contentRaw = extractFieldValue(combinedText, [
-        'Nội dung chuyển tiền',
-        'Noi dung chuyen tien',
-        'Nội dung giao dịch',
-        'Nội dung',
+        'noi dung chuyen tien',
+        'noi dung giao dich',
+        'noi dung',
       ]);
 
       const isIncoming =
         !debitAccRaw &&
-        /nhận tiền|nhan tien|ghi có|ghi co/i.test(`${txTypeRaw ?? ''} ${subjectLower}`);
+        /nhan tien|ghi co/i.test(`${stripVietnameseDiacritics(txTypeRaw ?? '')} ${subjectNoAcc}`);
       const direction: 'EXPENSE' | 'INCOME' = isIncoming ? 'INCOME' : 'EXPENSE';
 
       const accountHint = extractLast4Digits(debitAccRaw);
+      const senderHolderName = debitAccRaw?.split(/\s+-\s+/)[0]?.trim();
       const occurredAt = dateRaw
         ? parseVietnamDateTimeToIso(dateRaw, input.emailDateIso)
         : input.emailDateIso ?? new Date().toISOString();
@@ -290,16 +414,15 @@ export function parseBankEmailReceipt(input: {
         if (parts[1]) counterpartyAccount = parts[1].trim();
       }
 
-      // Build clean human-readable note (prefer recipient + content when content is generic "chuyen tien")
-      let note = contentRaw?.trim() || txTypeRaw?.trim() || 'Chuyển khoản MB Bank';
-      if (
-        counterparty &&
-        (/chuyen tien|chuyển tiền|ck$/i.test(note) || note.length < 4)
-      ) {
-        note = `CK ${counterparty}`;
-      } else if (counterparty && !note.toLowerCase().includes(counterparty.toLowerCase().slice(0, 10))) {
-        note = `${counterparty} - ${note}`;
-      }
+      // Direction 1 requested by user: keep transfer note as-is (even without diacritics),
+      // simply strip boilerplate like "NGUYEN MANH HUNG chuyen tien"!
+      const cleanedContent = contentRaw
+        ? cleanTransferContent(contentRaw, senderHolderName)
+        : '';
+
+      const note =
+        cleanedContent ||
+        (counterparty ? `CK ${counterparty}` : txTypeRaw?.trim() || 'Chuyển khoản MB Bank');
 
       const dedupHash = refRaw
         ? sha256Hex(`${input.userId}|gmail|mb_ref|${refRaw.trim()}`)
@@ -325,7 +448,7 @@ export function parseBankEmailReceipt(input: {
   }
 
   // =========================================================================
-  // 3. GENERIC VIETNAMESE BANK / E-WALLET EMAIL FALLBACK (VCB, TCB, BIDV, TPB, VPBank, ACB, MoMo, Grab, Shopee...)
+  // 3. GENERIC VIETNAMESE BANK / E-WALLET EMAIL FALLBACK
   // =========================================================================
   const fallbackParsed = parseBankNotification({
     text: combinedText,

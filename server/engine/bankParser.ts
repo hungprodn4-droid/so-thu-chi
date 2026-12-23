@@ -280,8 +280,13 @@ export function parseBankNotification(
       const extracted = extractCounterpartyFromBankNote(rawNote);
       const counterparty =
         groups.counterparty?.trim() || extracted.counterparty || null;
+      const cleanedSmsNote = rawNote
+        .replace(/\b[A-Z]{2,}(?:\s+[A-Z]{2,}){1,4}\s+chuyen\s*(?:tien(?:\s*nhanh)?|khoan)\b/gi, ' ')
+        .replace(/^[\s\-:._,|/]+|[\s\-:._,|/]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
       const note =
-        rawNote ||
+        cleanedSmsNote ||
         (counterparty
           ? `${direction === 'EXPENSE' ? 'Thanh toán' : 'Nhận từ'} ${counterparty}`
           : `${inst.name} ${direction === 'EXPENSE' ? 'chi' : 'thu'}`);

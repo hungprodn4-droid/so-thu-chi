@@ -426,4 +426,47 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(res.body.recentTransactions.length).toBeGreaterThan(0);
     expect(typeof res.body.recentTransactions[0].balance_after_vnd).toBe('number');
   });
+
+  it('parses MB Bank transfer HTML with spacer cells, nested <p>, HTML entities, and strips default chuyen tien boilerplate', async () => {
+    const { parseBankEmailReceipt } = await import('../server/engine/emailReceiptParser.ts');
+
+    const complexMbHtml = `
+      <table>
+        <tr><td><p>Ng&#224;y, gi&#7901; giao d&#7883;ch</p></td><td>&nbsp;</td><td><p>22-12-2026 11:10:55</p></td></tr>
+        <tr><td><p>Lo&#7841;i giao d&#7883;ch</p></td><td></td><td><p>Chuy&#7875;n ti&#7873;n nhanh ngo&#224;i MB</p></td></tr>
+        <tr><td><p>S&#7889; tham chi&#7871;u</p></td><td></td><td><p>26122211100970999</p></td></tr>
+        <tr><td><p>T&#224;i kho&#7843;n tr&#237;ch n&#7907;</p></td><td></td><td><p>NGUYEN MANH HUNG - 0905569612 (VND)</p></td></tr>
+        <tr><td><p>Ng&#432;&#7901;i th&#7909; h&#432;&#7903;ng</p></td><td></td><td><p>QUAN COM TAM - 12345678</p></td></tr>
+        <tr><td><p>S&#7889; ti&#7873;n giao d&#7883;ch</p></td><td>(VND)</td><td><p>45,000.00</p></td></tr>
+        <tr><td><p>N&#7897;i dung chuy&#7875;n ti&#7873;n</p></td><td></td><td><p>NGUYEN MANH HUNG chuyen tien tra tien com trua</p></td></tr>
+        <tr><td><p>T&#236;nh tr&#7841;ng</p></td><td></td><td><p>Giao d&#7883;ch th&#224;nh c&#244;ng</p></td></tr>
+      </table>
+    `;
+
+    const parsed = parseBankEmailReceipt({
+      from: 'mbebanking@mbbank.com.vn',
+      subject: 'Thong bao giao dich thanh cong',
+      htmlBody: complexMbHtml,
+      userId: 'u_test',
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.institutionId).toBe('mb');
+    expect(parsed?.amountVnd).toBe(45000);
+    expect(parsed?.accountHint).toBe('9612');
+    // Strips "NGUYEN MANH HUNG chuyen tien" and keeps real transfer note as-is without diacritics!
+    expect(parsed?.note).toBe('tra tien com trua');
+
+    // When content is ONLY "NGUYEN MANH HUNG chuyen tien", falls back cleanly to beneficiary name
+    const defaultOnlyHtml = complexMbHtml.replace(
+      'NGUYEN MANH HUNG chuyen tien tra tien com trua',
+      'NGUYEN MANH HUNG chuyen tien'
+    );
+    const parsedDefault = parseBankEmailReceipt({
+      from: 'mbebanking@mbbank.com.vn',
+      subject: 'Thong bao giao dich thanh cong',
+      htmlBody: defaultOnlyHtml,
+      userId: 'u_test',
+    });
+    expect(parsedDefault?.note).toBe('CK QUAN COM TAM');
+  });
 });

@@ -115,11 +115,16 @@ export async function verifyGmailConnection(
       // ignore
     }
     const msg = err instanceof Error ? err.message : String(err);
-    if (/AUTHENTICATIONFAILED|Invalid credentials|Application-specific password/i.test(msg)) {
+    const imapErr = err as { authenticationFailed?: boolean; serverResponseCode?: string };
+    if (
+      imapErr?.authenticationFailed ||
+      imapErr?.serverResponseCode === 'AUTHENTICATIONFAILED' ||
+      /AUTHENTICATIONFAILED|Invalid credentials|Application-specific password/i.test(msg)
+    ) {
       return {
         ok: false,
         error:
-          'Sai Email hoặc Mật khẩu ứng dụng (16 ký tự). Lưu ý: phải dùng Mật khẩu ứng dụng tạo tại myaccount.google.com/apppasswords, không dùng mật khẩu đăng nhập Gmail thường!',
+          'Sai Email hoặc Mật khẩu ứng dụng (16 ký tự). Lưu ý: phải dùng đúng Gmail đã tạo Mật khẩu ứng dụng tại myaccount.google.com/apppasswords!',
       };
     }
     return {
@@ -196,7 +201,7 @@ export async function scanGmailReceipts(params: {
     const lock = await client.getMailboxLock('INBOX', { readOnly: true });
     try {
       const uids = await client.search({ since: imapSince }, { uid: true });
-      const targetUids = Array.isArray(uids) ? uids.slice(-250) : [];
+      const targetUids = Array.isArray(uids) ? uids.slice(-600) : [];
 
       if (targetUids.length > 0) {
         // Phase 1: Lightweight envelope scan to filter only bank/receipt emails (fast!)
@@ -213,8 +218,8 @@ export async function scanGmailReceipts(params: {
           }
         }
 
-        // Phase 2: Download and parse only matching bank/receipt emails (cap at 120 newest)
-        const toParseUids = candidateUids.slice(-120);
+        // Phase 2: Download and parse only matching bank/receipt emails (cap at 200 newest)
+        const toParseUids = candidateUids.slice(-200);
         if (toParseUids.length > 0) {
           for await (const msg of client.fetch(toParseUids, { source: true, uid: true }, { uid: true })) {
             if (!msg.source) continue;
