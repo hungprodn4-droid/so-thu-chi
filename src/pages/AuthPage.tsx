@@ -15,6 +15,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   const [inviteCode, setInviteCode] = useState('');
   const [withSampleData, setWithSampleData] = useState(true);
   const [inviteRequired, setInviteRequired] = useState(false);
+  const [registrationClosed, setRegistrationClosed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,10 +24,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     const inv = params.get('invite');
     if (inv) setInviteCode(inv);
 
-    apiFetch<{ inviteRequired: boolean; hasUsers: boolean }>('/api/auth/public-config')
+    apiFetch<{
+      inviteRequired: boolean;
+      registrationClosed?: boolean;
+      hasUsers: boolean;
+    }>('/api/auth/public-config')
       .then((cfg) => {
         setInviteRequired(cfg.inviteRequired);
-        if (cfg.hasUsers && !inv) {
+        setRegistrationClosed(Boolean(cfg.registrationClosed));
+        if (cfg.registrationClosed || (cfg.hasUsers && !inv)) {
           setMode('login');
         }
       })
@@ -96,7 +102,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           Sổ Thu Chi
         </h1>
         <p className="page-subtitle">
-          Dễ dùng mỗi ngày • Tự đọc tin nhắn ngân hàng • Biết ngay hôm nay được tiêu bao nhiêu
+          Tự đọc thông báo ngân hàng • Lịch thu chi cả tháng • Sổ nợ &amp; thẻ tín dụng
         </p>
       </header>
 
@@ -114,18 +120,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           >
             Đăng nhập
           </button>
-          <button
-            id="auth-tab-register"
-            type="button"
-            className={`u-tab ${mode === 'register' ? 'active' : ''}`}
-            style={{ flex: 1, textAlign: 'center' }}
-            onClick={() => {
-              setMode('register');
-              setError(null);
-            }}
-          >
-            Tạo sổ mới
-          </button>
+          {!registrationClosed && (
+            <button
+              id="auth-tab-register"
+              type="button"
+              className={`u-tab ${mode === 'register' ? 'active' : ''}`}
+              style={{ flex: 1, textAlign: 'center' }}
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+            >
+              Tạo sổ mới
+            </button>
+          )}
         </div>
 
         {error && (

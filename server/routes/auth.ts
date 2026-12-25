@@ -96,10 +96,22 @@ export function serializeUserResponse(userId: string) {
 
 authRouter.get('/public-config', (_req, res) => {
   const inviteCode = getEffectiveInviteCode();
+  const regMode = (getSystemSetting('registration_mode') || '').trim().toUpperCase();
   const db = getDb();
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
+  const registrationMode =
+    regMode === 'CLOSED' || regMode === 'INVITE_ONLY' || regMode === 'OPEN'
+      ? regMode
+      : inviteCode.length > 0
+        ? 'INVITE_ONLY'
+        : 'OPEN';
+
   res.json({
-    inviteRequired: countRow.cnt > 0 && inviteCode.length > 0,
+    inviteRequired:
+      countRow.cnt > 0 &&
+      (registrationMode === 'INVITE_ONLY' || (registrationMode !== 'CLOSED' && inviteCode.length > 0)),
+    registrationClosed: countRow.cnt > 0 && registrationMode === 'CLOSED',
+    registrationMode,
     hasUsers: countRow.cnt > 0,
   });
 });
@@ -133,9 +145,17 @@ authRouter.post('/register', (req, res) => {
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
   const isFirstUser = countRow.cnt === 0;
 
+  const regMode = (getSystemSetting('registration_mode') || '').trim().toUpperCase();
+  if (!isFirstUser && regMode === 'CLOSED') {
+    res.status(403).json({
+      error: 'Chủ app đã tắt chế độ tự đăng ký. Vui lòng liên hệ quản trị viên để được cấp tài khoản.',
+    });
+    return;
+  }
+
   const requiredInvite = getEffectiveInviteCode();
-  if (!isFirstUser && requiredInvite.length > 0) {
-    if ((inviteCode ?? '').trim() !== requiredInvite) {
+  if (!isFirstUser && (regMode === 'INVITE_ONLY' || (regMode !== 'OPEN' && requiredInvite.length > 0))) {
+    if (!requiredInvite || (inviteCode ?? '').trim() !== requiredInvite) {
       res.status(403).json({ error: 'Mã mời bạn bè không chính xác.' });
       return;
     }
@@ -181,11 +201,18 @@ authRouter.post('/login', (req, res) => {
 
   const db = getDb();
   const user = db
-    .prepare('SELECT id, email, password_hash FROM users WHERE email = ?')
-    .get(cleanEmail) as { id: string; email: string; password_hash: string } | undefined;
+    .prepare('SELECT id, email, password_hash, is_disabled FROM users WHERE email = ?')
+    .get(cleanEmail) as
+    | { id: string; email: string; password_hash: string; is_disabled: number }
+    | undefined;
 
   if (!user || !verifyPassword(password, user.password_hash)) {
     res.status(401).json({ error: 'Email hoặc mật khẩu không đúng.' });
+    return;
+  }
+
+  if (user.is_disabled) {
+    res.status(403).json({ error: 'Tài khoản của bạn đang bị tạm khóa bởi quản trị viên.' });
     return;
   }
 

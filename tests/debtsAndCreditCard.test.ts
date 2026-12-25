@@ -469,4 +469,112 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     });
     expect(parsedDefault?.note).toBe('CK QUAN COM TAM');
   });
+
+  it('enforces owner-only /api/admin controls: create friend, lock/unlock, reset password, inspect, backup, closed registration, delete', async () => {
+    const app = createApp();
+
+    // 1. First registered user becomes Owner
+    const ownerReg = await request(app).post('/api/auth/register').send({
+      email: 'owner@friends.vn',
+      password: 'password123',
+      displayName: 'Chủ App',
+      withSampleData: false,
+    });
+    expect(ownerReg.status).toBe(201);
+    const ownerToken = ownerReg.body.token as string;
+    expect(ownerReg.body.user.isOwner).toBe(true);
+
+    // 2. Owner switches registration mode to CLOSED -> public self-registration is blocked (403)
+    const cfgRes = await request(app)
+      .patch('/api/admin/config')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ registrationMode: 'CLOSED' });
+    expect(cfgRes.status).toBe(200);
+
+    const selfRegBlocked = await request(app).post('/api/auth/register').send({
+      email: 'stranger@friends.vn',
+      password: 'password123',
+      displayName: 'Người Lạ',
+    });
+    expect(selfRegBlocked.status).toBe(403);
+
+    // 3. Owner creates a friend account directly
+    const createFriend = await request(app)
+      .post('/api/admin/users')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        displayName: 'Minh Khang',
+        email: 'khang@friends.vn',
+        password: 'friendpass1',
+      });
+    expect(createFriend.status).toBe(201);
+    const friendId = createFriend.body.user.id as string;
+
+    // 4. Friend logs in and CANNOT call /api/admin/* (strictly 403!)
+    const friendLogin = await request(app).post('/api/auth/login').send({
+      email: 'khang@friends.vn',
+      password: 'friendpass1',
+    });
+    expect(friendLogin.status).toBe(200);
+    const friendToken = friendLogin.body.token as string;
+
+    const nonOwnerAdminAttempt = await request(app)
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${friendToken}`);
+    expect(nonOwnerAdminAttempt.status).toBe(403);
+
+    // Friend records an expense
+    await request(app)
+      .post('/api/finance/quick-add')
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({ text: 'bún bò 55k tiền mặt' });
+
+    // 5. Owner inspects friend summary & downloads friend backup
+    const summaryRes = await request(app)
+      .get(`/api/admin/users/${friendId}/summary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.recentTransactions.length).toBe(1);
+
+    const backupRes = await request(app)
+      .get(`/api/admin/users/${friendId}/backup`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(backupRes.status).toBe(200);
+    expect(JSON.parse(backupRes.text).transactions.length).toBe(1);
+
+    // 6. Owner locks friend account -> both existing token and fresh login are blocked (403)
+    const lockRes = await request(app)
+      .patch(`/api/admin/users/${friendId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ isDisabled: true });
+    expect(lockRes.status).toBe(200);
+
+    const lockedApiRes = await request(app)
+      .get('/api/finance/init')
+      .set('Authorization', `Bearer ${friendToken}`);
+    expect(lockedApiRes.status).toBe(403);
+
+    // 7. Owner unlocks & resets friend password -> friend logs in with new password
+    await request(app)
+      .patch(`/api/admin/users/${friendId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ isDisabled: false, newPassword: 'newpassword99' });
+
+    const relogin = await request(app).post('/api/auth/login').send({
+      email: 'khang@friends.vn',
+      password: 'newpassword99',
+    });
+    expect(relogin.status).toBe(200);
+
+    // 8. Owner deletes friend account cleanly (and cannot delete owner account itself)
+    const delOwner = await request(app)
+      .delete(`/api/admin/users/${ownerReg.body.user.id}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(delOwner.status).toBe(400);
+
+    const delFriend = await request(app)
+      .delete(`/api/admin/users/${friendId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(delFriend.status).toBe(200);
+  });
 });

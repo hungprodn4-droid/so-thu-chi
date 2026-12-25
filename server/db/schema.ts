@@ -248,4 +248,7 @@ export function initializeSchema(db: DbInstance): void {
   if (!userColNames.has('gmail_last_sync_at')) {
     db.exec('ALTER TABLE users ADD COLUMN gmail_last_sync_at TEXT');
   }
+  if (!userColNames.has('is_disabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_disabled INTEGER NOT NULL DEFAULT 0');
+  }
 }

@@ -7,6 +7,7 @@ import {
   scheduleCloudBackup,
 } from './db/cloudPersistence.ts';
 import { getDb } from './db/schema.ts';
+import { adminRouter } from './routes/admin.ts';
 import { authRouter } from './routes/auth.ts';
 import { debtsRouter } from './routes/debts.ts';
 import { financeRouter } from './routes/finance.ts';
@@ -77,6 +78,7 @@ export function createApp() {
     });
   });
 
+  app.use('/api/admin', adminRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/finance/debts', debtsRouter);
   app.use('/api/finance', financeRouter);

@@ -7,6 +7,7 @@ export interface AuthenticatedUser {
   email: string;
   display_name: string;
   is_owner: number;
+  is_disabled: number;
   webhook_key: string;
   telegram_chat_id: string | null;
   gemini_api_key: string | null;
@@ -44,7 +45,7 @@ export function requireAuth(
   const db = getDb();
   const user = db
     .prepare(
-      `SELECT id, email, display_name, is_owner, webhook_key, telegram_chat_id, gemini_api_key
+      `SELECT id, email, display_name, is_owner, is_disabled, webhook_key, telegram_chat_id, gemini_api_key
        FROM users WHERE id = ?`
     )
     .get(payload.sub) as AuthenticatedUser | undefined;
@@ -54,6 +55,23 @@ export function requireAuth(
     return;
   }
 
+  if (user.is_disabled) {
+    res.status(403).json({ error: 'Tài khoản của bạn đang bị tạm khóa bởi quản trị viên.' });
+    return;
+  }
+
   req.user = user;
+  next();
+}
+
+export function requireOwner(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.user || !req.user.is_owner) {
+    res.status(403).json({ error: 'Chỉ tài khoản chủ app mới có quyền quản trị.' });
+    return;
+  }
   next();
 }

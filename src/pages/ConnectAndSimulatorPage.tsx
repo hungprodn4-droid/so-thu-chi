@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { GmailScannerCard } from '../components/GmailScannerCard.tsx';
+import { OwnerAdminPanel } from '../components/OwnerAdminPanel.tsx';
 import { apiFetch, getStoredToken } from '../lib/api.ts';
 import {
   APP_BUILD_ID,
@@ -321,6 +322,9 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
         onRefreshFinance={onRefreshFinance}
         onNotify={onNotify}
       />
+
+      {/* Owner-Only Member & Data Management Panel */}
+      {user.isOwner && <OwnerAdminPanel onNotify={onNotify} />}
 
       {/* Live Bank Notification Simulator for Instant Verification */}
       <section className="surface-card">
