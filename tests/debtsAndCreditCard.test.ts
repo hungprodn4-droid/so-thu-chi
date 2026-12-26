@@ -63,11 +63,11 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(payStmt.status).toBe(200);
     expect(payStmt.body.remainingCreditDebtVnd).toBe(0);
 
-    // 3. Verify monthly net spending is STILL strictly 450,000đ (NEVER 900,000đ!) and credit card debt is 0đ
+    // 3. Bank statement payment is recorded as EXPENSE (Trả nợ thẻ tín dụng): 450k card spend + 450k bank repayment = 900k; credit card debt is 0đ
     const dashAfterPay = await request(app)
       .get('/api/finance/dashboard')
       .set('Authorization', `Bearer ${token}`);
-    expect(dashAfterPay.body.summary.spentMonthNetVnd).toBe(450000);
+    expect(dashAfterPay.body.summary.spentMonthNetVnd).toBe(900000);
     expect(dashAfterPay.body.summary.creditCardDebtVnd).toBe(0);
   });
 
@@ -1050,7 +1050,8 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
       });
     expect(repayWh.status).toBe(201);
     expect(repayWh.body.pairedAsTransfer).toBe(true);
-    expect(repayWh.body.transaction.type).toBe('TRANSFER');
+    expect(repayWh.body.transaction.type).toBe('EXPENSE');
+    expect(repayWh.body.transaction.net_amount_vnd).toBe(175_000);
 
     const afterRepayInit = await request(app)
       .get(`/api/finance/init?workspaceId=${wsId}`)
@@ -1063,8 +1064,8 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(
       afterRepayInit.body.accounts.find((a: { id: string }) => a.id === ccAcc.id).balance_vnd
     ).toBe(0);
-    // Monthly expense stays strictly 175,000 (NOT doubled to 350,000!)
-    expect(afterRepayInit.body.summary.spentMonthNetVnd).toBe(175_000);
+    // Bank statement payment counts as EXPENSE (Trả nợ thẻ tín dụng): 175,000 card spend + 175,000 bank repayment = 350,000
+    expect(afterRepayInit.body.summary.spentMonthNetVnd).toBe(350_000);
 
     // 8. Verify daily calendar keeps incomeVnd = 0 (NOT inflated by +175,000 credit limit restore!) and records creditRepayVnd = 175,000
     const statsAfterRepay = await request(app)
@@ -1205,7 +1206,7 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(impRes.status).toBe(201);
     expect(impRes.body.result.importedCount).toBe(6);
     expect(impRes.body.result.incomeCount).toBe(1);
-    expect(impRes.body.result.expenseCount).toBe(1);
+    expect(impRes.body.result.expenseCount).toBe(2);
     expect(impRes.body.result.creditCardPaymentCount).toBe(1);
     expect(impRes.body.result.selfTransferCount).toBe(1);
     expect(impRes.body.result.instantRefundPairCount).toBe(1);
@@ -1227,8 +1228,8 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(
       finalInit.body.accounts.find((a: { id: string }) => a.id === bankAcc.id).balance_vnd
     ).toBe(920_000);
-    // 1 preserved CC tx (120,000) + 1 imported real expense (80,000) = 200,000 (NOT inflated by 400k CC payment, 100k self-transfer, or 25.5k reversal!)
-    expect(finalInit.body.summary.spentMonthNetVnd).toBe(200_000);
+    // 1 preserved CC tx (120,000) + 1 imported lunch (80,000) + 1 CC statement payment (400,000) = 600,000 (100k self-transfer & 25.5k reversal excluded!)
+    expect(finalInit.body.summary.spentMonthNetVnd).toBe(600_000);
     expect(finalInit.body.summary.extraIncomeMonthVnd).toBe(1_000_000);
   });
 });

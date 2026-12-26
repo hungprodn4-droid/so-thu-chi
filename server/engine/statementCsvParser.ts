@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DbInstance } from '../db/schema.ts';
 import { generateId } from '../utils/crypto.ts';
+import { ensureCreditRepayCategory } from './antiDoubleCount.ts';
 import { categorizeTransaction } from './categorizer.ts';
 
 export interface ParsedStatementRow {
@@ -352,7 +353,7 @@ export function importMbBankStatementToAccount(
       const cpNorm = normalizeAsciiUpper(row.counterparty);
       const isCreditCardPayment =
         row.direction === 'EXPENSE' &&
-        /thanh\s*toan\s*sao\s*ke\s*the\s*tin\s*dung|tra\s*no\s*the\s*tin\s*dung/i.test(
+        /thanh\s*toan\s*(?:sao\s*ke\s*|du\s*no\s*)?the\s*tin\s*dung|tra\s*no\s*the\s*tin\s*dung|nap\s*the\s*tin\s*dung/i.test(
           normalizeAsciiUpper(row.details)
         );
       const isSelfTransfer =
@@ -372,12 +373,13 @@ export function importMbBankStatementToAccount(
       let note = cleanMbStatementNote(row, customerNameNorm);
 
       if (isCreditCardPayment) {
-        finalType = 'TRANSFER';
-        netAmountVnd = 0;
+        finalType = 'EXPENSE';
+        netAmountVnd = row.amountVnd;
+        categoryId = ensureCreditRepayCategory(db, userId, account.workspace_id);
         transferPairId = `ccstmt_${row.txNo || idx}`;
-        note = 'Trả sao kê thẻ tín dụng';
+        note = 'Thanh toán sao kê thẻ tín dụng';
         creditCardPaymentCount += 1;
-        transferCount += 1;
+        expenseCount += 1;
       } else if (isInstantReversal) {
         finalType = 'TRANSFER';
         netAmountVnd = 0;

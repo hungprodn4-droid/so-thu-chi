@@ -6,6 +6,7 @@ import {
   computeMonthlyStatsAndCalendar,
 } from '../engine/analytics.ts';
 import {
+  ensureCreditRepayCategory,
   ingestAndCleanTransaction,
   linkReimbursement,
   markTransactionAsInternalTransfer,
@@ -1066,11 +1067,11 @@ financeRouter.post('/transfers', (req: AuthedRequest, res) => {
   const outTxId = generateId('tx');
   const inTxId = generateId('tx');
   const userNote = (note ?? '').trim();
-  const isToCredit = toAcc.kind === 'CREDIT';
+  const isToCredit = toAcc.kind === 'CREDIT' && fromAcc.kind !== 'CREDIT';
   const outNote = isToCredit
     ? userNote
-      ? `Trả/Nạp thẻ ${toAcc.name}: ${userNote}`
-      : `Trả/Nạp thẻ ${toAcc.name}`
+      ? `Thanh toán sao kê thẻ ${toAcc.name}: ${userNote}`
+      : `Thanh toán sao kê thẻ ${toAcc.name}`
     : userNote
       ? `Chuyển sang ${toAcc.name}: ${userNote}`
       : `Chuyển sang ${toAcc.name}`;
@@ -1083,6 +1084,12 @@ financeRouter.post('/transfers', (req: AuthedRequest, res) => {
       : `Nhận từ ${fromAcc.name}`;
 
   db.transaction(() => {
+    const outCategoryId = isToCredit
+      ? ensureCreditRepayCategory(db, userId, fromAcc.workspace_id)
+      : null;
+    const outType = isToCredit ? 'EXPENSE' : 'TRANSFER';
+    const outNetAmount = isToCredit ? cleanAmt : 0;
+
     db.prepare('UPDATE accounts SET balance_vnd = balance_vnd - ? WHERE id = ? AND user_id = ?').run(
       cleanAmt,
       fromAcc.id,
@@ -1106,13 +1113,16 @@ financeRouter.post('/transfers', (req: AuthedRequest, res) => {
         id, user_id, workspace_id, account_id, category_id, type,
         amount_vnd, net_amount_vnd, counterparty, note, source, confidence,
         review_status, transfer_pair_id, is_reimbursable, balance_after_vnd, occurred_at, created_at
-      ) VALUES (?, ?, ?, ?, NULL, 'TRANSFER', ?, 0, ?, ?, 'MANUAL', 1.0, 'CONFIRMED', ?, 0, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL', 1.0, 'CONFIRMED', ?, 0, ?, ?, ?)`
     ).run(
       outTxId,
       userId,
       fromAcc.workspace_id,
       fromAcc.id,
+      outCategoryId,
+      outType,
       cleanAmt,
+      outNetAmount,
       toAcc.name,
       outNote,
       pairId,

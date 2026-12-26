@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db/schema.ts';
+import { ensureCreditRepayCategory } from '../engine/antiDoubleCount.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import type { AuthedRequest } from '../middleware/auth.ts';
 import { generateId } from '../utils/crypto.ts';
@@ -355,6 +356,8 @@ debtsRouter.post('/pay-credit-card', (req: AuthedRequest, res) => {
   const pairId = generateId('ccpay');
 
   db.transaction(() => {
+    const creditRepayCatId = ensureCreditRepayCategory(db, userId, cc.workspace_id);
+
     // 1. Deduct source bank account and reduce credit card debt (increase negative balance toward 0)
     db.prepare('UPDATE accounts SET balance_vnd = balance_vnd - ? WHERE id = ?').run(
       payAmount,
@@ -365,29 +368,37 @@ debtsRouter.post('/pay-credit-card', (req: AuthedRequest, res) => {
       cc.id
     );
 
-    // 2. Insert paired TRANSFER records (net_amount_vnd = 0) -> strictly NO double counting!
-    const insertTransfer = db.prepare(`
+    // 2. Main bank account leg = EXPENSE (Trả nợ thẻ tín dụng); Credit Card leg = TRANSFER (Cộng hạn mức, 0đ income)
+    db.prepare(`
+      INSERT INTO transactions (
+        id, user_id, workspace_id, account_id, category_id, type,
+        amount_vnd, net_amount_vnd, counterparty, counterparty_account, note,
+        raw_source_text, source, confidence, review_status, transfer_pair_id,
+        is_reimbursable, expected_self_share_vnd, occurred_at, dedup_hash, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'EXPENSE', ?, ?, ?, NULL, ?, NULL, 'MANUAL', 1.0, 'CONFIRMED', ?, 0, NULL, ?, NULL, ?)
+    `).run(
+      generateId('tx'),
+      userId,
+      cc.workspace_id,
+      src.id,
+      creditRepayCatId,
+      payAmount,
+      payAmount,
+      cc.name,
+      `Thanh toán sao kê thẻ ${cc.name}`,
+      pairId,
+      nowIso,
+      nowIso
+    );
+
+    db.prepare(`
       INSERT INTO transactions (
         id, user_id, workspace_id, account_id, category_id, type,
         amount_vnd, net_amount_vnd, counterparty, counterparty_account, note,
         raw_source_text, source, confidence, review_status, transfer_pair_id,
         is_reimbursable, expected_self_share_vnd, occurred_at, dedup_hash, created_at
       ) VALUES (?, ?, ?, ?, NULL, 'TRANSFER', ?, 0, ?, NULL, ?, NULL, 'MANUAL', 1.0, 'CONFIRMED', ?, 0, NULL, ?, NULL, ?)
-    `);
-
-    insertTransfer.run(
-      generateId('tx'),
-      userId,
-      cc.workspace_id,
-      src.id,
-      payAmount,
-      cc.name,
-      `Trả/Nạp thẻ ${cc.name} (Không tính chi tiêu lần 2)`,
-      pairId,
-      nowIso,
-      nowIso
-    );
-    insertTransfer.run(
+    `).run(
       generateId('tx'),
       userId,
       cc.workspace_id,

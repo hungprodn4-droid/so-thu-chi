@@ -1074,7 +1074,7 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                 <button type="button" onClick={() => setPayingCard(null)}>✕</button>
               </div>
               <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                Khoản trả sao kê được tính là <strong>Chuyển ví nội bộ (0đ chi tiêu)</strong> để tuyệt đối không tính trùng với lúc bạn quẹt thẻ.
+                Chiều tài khoản chính được ghi là <strong>Khoản chi (Trả nợ thẻ tín dụng)</strong>; chiều thẻ tín dụng được <strong>cộng lại hạn mức (⇄ không tính Thu nhập)</strong>.
               </p>
               <MoneyInput
                 value={payAmountStr}

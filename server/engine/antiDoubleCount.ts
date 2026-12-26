@@ -37,6 +37,28 @@ export interface IngestResult {
 
 const TRANSFER_PAIR_WINDOW_MINUTES = 15;
 
+export function ensureCreditRepayCategory(
+  db: DbInstance,
+  userId: string,
+  workspaceId: string
+): string {
+  const existing = db
+    .prepare(
+      `SELECT id FROM categories
+       WHERE user_id = ? AND workspace_id = ? AND slug = 'credit_repay' AND kind = 'EXPENSE'
+       LIMIT 1`
+    )
+    .get(userId, workspaceId) as { id: string } | undefined;
+  if (existing) return existing.id;
+
+  const id = generateId('cat');
+  db.prepare(
+    `INSERT INTO categories (id, user_id, workspace_id, slug, name, kind, icon, color, monthly_budget_vnd)
+     VALUES (?, ?, ?, 'credit_repay', 'Trả nợ thẻ tín dụng', 'EXPENSE', 'credit-card', '#4f46e5', 0)`
+  ).run(id, userId, workspaceId);
+  return id;
+}
+
 function resolveAccountAndWorkspace(
   db: DbInstance,
   input: IngestTransactionInput
@@ -279,7 +301,7 @@ export function ingestAndCleanTransaction(
 
       const candidate = db
         .prepare(
-          `SELECT t.id, t.account_id, a.name as account_name
+          `SELECT t.id, t.account_id, t.workspace_id, t.amount_vnd, a.name as account_name, a.kind as account_kind
            FROM transactions t
            JOIN accounts a ON a.id = t.account_id
            WHERE t.user_id = ?
@@ -306,33 +328,90 @@ export function ingestAndCleanTransaction(
           minIso,
           maxIso,
           occurredAt
-        ) as { id: string; account_id: string; account_name: string } | undefined;
+        ) as
+        | {
+            id: string;
+            account_id: string;
+            workspace_id: string;
+            amount_vnd: number;
+            account_name: string;
+            account_kind: string;
+          }
+        | undefined;
 
       if (candidate) {
-        transferPairId = generateId('pair');
+        const isBankToCreditPair =
+          (resolvedAccMeta?.kind !== 'CREDIT' &&
+            input.direction === 'EXPENSE' &&
+            candidate.account_kind === 'CREDIT') ||
+          (resolvedAccMeta?.kind === 'CREDIT' &&
+            input.direction === 'INCOME' &&
+            candidate.account_kind !== 'CREDIT');
+
+        transferPairId = generateId(isBankToCreditPair ? 'ccpay' : 'pair');
         pairedWithId = candidate.id;
-        finalType = 'TRANSFER';
-        netAmountVnd = 0;
-        categoryId = null;
         confidence = 0.99;
         reviewStatus = 'CONFIRMED';
 
-        // Upgrade the earlier opposite leg into TRANSFER as well -> zero double counting!
-        db.prepare(
-          `UPDATE transactions
-           SET type = 'TRANSFER',
-               net_amount_vnd = 0,
-               category_id = NULL,
-               transfer_pair_id = ?,
-               confidence = 0.99,
-               review_status = 'CONFIRMED'
-           WHERE id = ? AND user_id = ?`
-        ).run(transferPairId, candidate.id, input.userId);
+        if (isBankToCreditPair) {
+          // User preference: paying a credit card statement from main account is recorded as EXPENSE on main account,
+          // while the credit card leg stays TRANSFER (limit restore, 0đ income).
+          if (resolvedAccMeta?.kind === 'CREDIT') {
+            finalType = 'TRANSFER';
+            netAmountVnd = 0;
+            categoryId = null;
+            const bankRepayCatId = ensureCreditRepayCategory(
+              db,
+              input.userId,
+              candidate.workspace_id
+            );
+            db.prepare(
+              `UPDATE transactions
+               SET type = 'EXPENSE',
+                   net_amount_vnd = amount_vnd,
+                   category_id = ?,
+                   transfer_pair_id = ?,
+                   confidence = 0.99,
+                   review_status = 'CONFIRMED'
+               WHERE id = ? AND user_id = ?`
+            ).run(bankRepayCatId, transferPairId, candidate.id, input.userId);
+          } else {
+            finalType = 'EXPENSE';
+            netAmountVnd = roundedAmt;
+            categoryId = ensureCreditRepayCategory(db, input.userId, resolved.workspaceId);
+            db.prepare(
+              `UPDATE transactions
+               SET type = 'TRANSFER',
+                   net_amount_vnd = 0,
+                   category_id = NULL,
+                   transfer_pair_id = ?,
+                   confidence = 0.99,
+                   review_status = 'CONFIRMED'
+               WHERE id = ? AND user_id = ?`
+            ).run(transferPairId, candidate.id, input.userId);
+          }
+        } else {
+          finalType = 'TRANSFER';
+          netAmountVnd = 0;
+          categoryId = null;
+
+          // Upgrade the earlier opposite leg into TRANSFER as well -> zero double counting!
+          db.prepare(
+            `UPDATE transactions
+             SET type = 'TRANSFER',
+                 net_amount_vnd = 0,
+                 category_id = NULL,
+                 transfer_pair_id = ?,
+                 confidence = 0.99,
+                 review_status = 'CONFIRMED'
+             WHERE id = ? AND user_id = ?`
+          ).run(transferPairId, candidate.id, input.userId);
+        }
       }
     }
 
     // 3c. Single-sided Bank -> Credit Card top-up / statement payment:
-    // Deducts Bank account (-X) AND automatically restores Credit Card limit (+X) as a paired TRANSFER (0đ expense/income!)
+    // Records EXPENSE on Bank account (-X, category: Trả nợ thẻ tín dụng) AND restores Credit Card limit (+X) as a mirror TRANSFER (0đ income!)
     let autoCreatedCreditLeg: { id: string; workspace_id: string; name: string } | null = null;
     if (
       !transferPairId &&
@@ -353,14 +432,43 @@ export function ingestAndCleanTransaction(
         | undefined;
 
       if (targetCredit) {
-        transferPairId = generateId('ccpay');
-        finalType = 'TRANSFER';
-        netAmountVnd = 0;
-        categoryId = null;
+        const twoHrMin = new Date(txMs - 2 * 60 * 60 * 1000).toISOString();
+        const twoHrMax = new Date(txMs + 2 * 60 * 60 * 1000).toISOString();
+        const existingCreditLeg = db
+          .prepare(
+            `SELECT id, transfer_pair_id FROM transactions
+             WHERE user_id = ?
+               AND account_id = ?
+               AND type = 'TRANSFER'
+               AND amount_vnd = ?
+               AND occurred_at >= ?
+               AND occurred_at <= ?
+             LIMIT 1`
+          )
+          .get(input.userId, targetCredit.id, roundedAmt, twoHrMin, twoHrMax) as
+          | { id: string; transfer_pair_id: string | null }
+          | undefined;
+
+        transferPairId = existingCreditLeg?.transfer_pair_id || generateId('ccpay');
+        finalType = 'EXPENSE';
+        netAmountVnd = roundedAmt;
+        categoryId = ensureCreditRepayCategory(db, input.userId, resolved.workspaceId);
         confidence = 0.99;
         reviewStatus = 'CONFIRMED';
-        finalNote = `Trả/Nạp thẻ ${targetCredit.name}${input.note ? `: ${input.note}` : ''}`.slice(0, 160);
-        autoCreatedCreditLeg = targetCredit;
+        finalNote = `Thanh toán sao kê thẻ ${targetCredit.name}${input.note ? `: ${input.note}` : ''}`.slice(0, 160);
+
+        if (existingCreditLeg) {
+          pairedWithId = existingCreditLeg.id;
+          if (!existingCreditLeg.transfer_pair_id) {
+            db.prepare('UPDATE transactions SET transfer_pair_id = ? WHERE id = ? AND user_id = ?').run(
+              transferPairId,
+              existingCreditLeg.id,
+              input.userId
+            );
+          }
+        } else {
+          autoCreatedCreditLeg = targetCredit;
+        }
       }
     } else if (
       !transferPairId &&

@@ -48,7 +48,7 @@ const REFUND_HINT_RE = vnRe(
 );
 
 const TRANSFER_HINT_RE = vnRe(
-  'nạp\\s*(?:ví|momo|zalopay|shopeepay)|rút tiền mặt|chuyển khoản nội bộ|chuyển sang ví|thanh toán\\s*(?:thẻ tín dụng|sao kê)'
+  'nạp\\s*(?:ví|momo|zalopay|shopeepay)|rút tiền mặt|chuyển khoản nội bộ|chuyển sang ví'
 );
 
 const INCOME_RE = vnRe(
