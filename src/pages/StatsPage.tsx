@@ -138,6 +138,8 @@ export const StatsPage: React.FC<StatsPageProps> = ({
   const [chartMode, setChartMode] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
   const [activeView, setActiveView] = useState<'CALENDAR' | 'CHARTS' | 'CREDIT'>('CALENDAR');
   const [selectedCardId, setSelectedCardId] = useState<string>('ALL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [selectedCreditCatId, setSelectedCreditCatId] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
   const loadStats = useCallback(async () => {
@@ -666,7 +668,10 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                       ? { background: 'var(--brand-orange-soft)', color: 'var(--brand-orange)', fontWeight: 700 }
                       : undefined
                   }
-                  onClick={() => setChartMode('EXPENSE')}
+                  onClick={() => {
+                    setChartMode('EXPENSE');
+                    setSelectedCategoryId(null);
+                  }}
                 >
                   Khoản Chi
                 </button>
@@ -678,7 +683,10 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                       ? { background: 'var(--brand-teal-soft)', color: 'var(--brand-teal)', fontWeight: 700 }
                       : undefined
                   }
-                  onClick={() => setChartMode('INCOME')}
+                  onClick={() => {
+                    setChartMode('INCOME');
+                    setSelectedCategoryId(null);
+                  }}
                 >
                   Khoản Thu
                 </button>
@@ -696,40 +704,140 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                 Chưa có số liệu {chartMode === 'EXPENSE' ? 'chi tiêu' : 'thu nhập'} trong tháng này.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {activeCategories.map((cat) => (
-                  <div key={cat.categoryId}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', textAlign: 'right' }}>
+                  Chạm vào danh mục để xem chi tiết giao dịch ▾
+                </div>
+                {activeCategories.map((cat) => {
+                  const isOpen = selectedCategoryId === cat.categoryId;
+                  const fallbackCatId =
+                    chartMode === 'INCOME' ? 'uncategorized_income' : 'uncategorized_expense';
+                  const catTxs = isOpen
+                    ? stats.transactions.filter(
+                        (t) =>
+                          t.type === chartMode &&
+                          (t.category_id ?? fallbackCatId) === cat.categoryId
+                      )
+                    : [];
+
+                  return (
                     <div
+                      key={cat.categoryId}
                       style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        fontSize: 13,
-                        marginBottom: 4,
+                        borderRadius: 10,
+                        border: isOpen
+                          ? `1.5px solid ${cat.color || 'var(--brand-orange)'}`
+                          : '1px solid transparent',
+                        background: isOpen ? 'var(--bg-subtle)' : 'transparent',
+                        padding: isOpen ? '8px 9px' : '2px 0',
+                        transition: 'all 0.15s ease',
                       }}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                        <span>{resolveCategoryEmoji(cat.icon, cat.slug)}</span>
-                        <span>{cat.name}</span>
-                        <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500 }}>
-                          ({cat.count} GD • {cat.percent}%)
-                        </span>
-                      </span>
-                      <strong className="num" style={{ fontSize: 13 }}>
-                        {formatVnd(cat.amountVnd)}
-                      </strong>
-                    </div>
-                    <div className="progress-track" style={{ height: 6 }}>
-                      <div
-                        className="progress-fill"
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedCategoryId(isOpen ? null : cat.categoryId)
+                        }
                         style={{
-                          width: `${Math.min(100, cat.percent)}%`,
-                          background: cat.color || 'var(--brand-orange)',
+                          width: '100%',
+                          textAlign: 'left',
+                          display: 'block',
                         }}
-                      />
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            fontSize: 13,
+                            marginBottom: 4,
+                            gap: 6,
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, minWidth: 0 }}>
+                            <span>{resolveCategoryEmoji(cat.icon, cat.slug)}</span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {cat.name}
+                            </span>
+                            <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500, flexShrink: 0 }}>
+                              ({cat.count} GD • {cat.percent}%)
+                            </span>
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                            <strong className="num" style={{ fontSize: 13 }}>
+                              {formatVnd(cat.amountVnd)}
+                            </strong>
+                            <span style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                              {isOpen ? '▴' : '▾'}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="progress-track" style={{ height: 6 }}>
+                          <div
+                            className="progress-fill"
+                            style={{
+                              width: `${Math.min(100, cat.percent)}%`,
+                              background: cat.color || 'var(--brand-orange)',
+                            }}
+                          />
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div
+                          style={{
+                            marginTop: 8,
+                            paddingTop: 8,
+                            borderTop: '1px dashed var(--hairline)',
+                          }}
+                        >
+                          {catTxs.length === 0 ? (
+                            <div style={{ fontSize: 12, color: 'var(--ink-secondary)', textAlign: 'center', padding: 8 }}>
+                              Không có giao dịch nào.
+                            </div>
+                          ) : (
+                            <div className="tx-list">
+                              {catTxs.map((tx) => (
+                                <div
+                                  key={tx.id}
+                                  className="tx-item"
+                                  role="button"
+                                  tabIndex={0}
+                                  style={{ cursor: 'pointer', padding: '7px 4px' }}
+                                  onClick={() => setEditingTx(tx)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                                  }}
+                                >
+                                  <div className="tx-main">
+                                    <div className="tx-title" style={{ fontSize: 12.5 }}>
+                                      {tx.note || tx.counterparty || cat.name}
+                                    </div>
+                                    <div className="tx-sub" style={{ fontSize: 11 }}>
+                                      <span>{tx.account_name}</span>
+                                      <span>•</span>
+                                      <span>{formatShortDateTime(tx.occurred_at)}</span>
+                                    </div>
+                                  </div>
+                                  <div className="tx-amount-col">
+                                    <div className={`tx-amount ${tx.type.toLowerCase()}`} style={{ fontSize: 12.5 }}>
+                                      {tx.type === 'EXPENSE'
+                                        ? `-${formatVnd(tx.net_amount_vnd)}`
+                                        : `+${formatVnd(tx.net_amount_vnd)}`}
+                                    </div>
+                                    <div style={{ fontSize: 10.5, color: 'var(--ink-tertiary)' }}>
+                                      Chạm sửa ✎
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -1053,38 +1161,121 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                     totalVnd={cc.totalSpentVnd}
                     label="Chi bằng thẻ"
                   />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                    {cc.byCategory.map((cat) => (
-                      <div key={cat.categoryId}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', textAlign: 'right' }}>
+                      Chạm vào danh mục để xem giao dịch quẹt thẻ ▾
+                    </div>
+                    {cc.byCategory.map((cat) => {
+                      const isOpen = selectedCreditCatId === cat.categoryId;
+                      const catCardTxs = isOpen
+                        ? cc.transactions.filter(
+                            (t) =>
+                              t.type === 'EXPENSE' &&
+                              (t.category_id ?? 'uncategorized_expense') === cat.categoryId
+                          )
+                        : [];
+
+                      return (
                         <div
+                          key={cat.categoryId}
                           style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            fontSize: 12.5,
-                            marginBottom: 4,
+                            borderRadius: 10,
+                            border: isOpen
+                              ? `1.5px solid ${cat.color || 'var(--brand-orange)'}`
+                              : '1px solid transparent',
+                            background: isOpen ? 'var(--bg-subtle)' : 'transparent',
+                            padding: isOpen ? '8px 9px' : '2px 0',
                           }}
                         >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                            <span>{resolveCategoryEmoji(cat.icon, cat.slug)}</span>
-                            <span>{cat.name}</span>
-                            <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500 }}>
-                              ({cat.count} GD • {cat.percent}%)
-                            </span>
-                          </span>
-                          <strong className="num">{formatVnd(cat.amountVnd)}</strong>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedCreditCatId(isOpen ? null : cat.categoryId)
+                            }
+                            style={{ width: '100%', textAlign: 'left', display: 'block' }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                fontSize: 12.5,
+                                marginBottom: 4,
+                                gap: 6,
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                                <span>{resolveCategoryEmoji(cat.icon, cat.slug)}</span>
+                                <span>{cat.name}</span>
+                                <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500 }}>
+                                  ({cat.count} GD • {cat.percent}%)
+                                </span>
+                              </span>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <strong className="num">{formatVnd(cat.amountVnd)}</strong>
+                                <span style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                                  {isOpen ? '▴' : '▾'}
+                                </span>
+                              </span>
+                            </div>
+                            <div className="progress-track" style={{ height: 5 }}>
+                              <div
+                                className="progress-fill"
+                                style={{
+                                  width: `${Math.min(100, cat.percent)}%`,
+                                  background: cat.color || 'var(--brand-orange)',
+                                }}
+                              />
+                            </div>
+                          </button>
+
+                          {isOpen && (
+                            <div
+                              style={{
+                                marginTop: 8,
+                                paddingTop: 8,
+                                borderTop: '1px dashed var(--hairline)',
+                              }}
+                            >
+                              <div className="tx-list">
+                                {catCardTxs.map((tx) => (
+                                  <div
+                                    key={tx.id}
+                                    className="tx-item"
+                                    role="button"
+                                    tabIndex={0}
+                                    style={{ cursor: 'pointer', padding: '7px 4px' }}
+                                    onClick={() => setEditingTx(tx)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                                    }}
+                                  >
+                                    <div className="tx-main">
+                                      <div className="tx-title" style={{ fontSize: 12.5 }}>
+                                        {tx.note || tx.counterparty || cat.name}
+                                      </div>
+                                      <div className="tx-sub" style={{ fontSize: 11 }}>
+                                        <span>💳 {tx.account_name}</span>
+                                        <span>•</span>
+                                        <span>{formatShortDateTime(tx.occurred_at)}</span>
+                                      </div>
+                                    </div>
+                                    <div className="tx-amount-col">
+                                      <div className="tx-amount expense" style={{ fontSize: 12.5 }}>
+                                        -{formatVnd(tx.net_amount_vnd)}
+                                      </div>
+                                      <div style={{ fontSize: 10.5, color: 'var(--ink-tertiary)' }}>
+                                        Chạm sửa ✎
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        <div className="progress-track" style={{ height: 5 }}>
-                          <div
-                            className="progress-fill"
-                            style={{
-                              width: `${Math.min(100, cat.percent)}%`,
-                              background: cat.color || 'var(--brand-orange)',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               )}
