@@ -788,4 +788,117 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     // Friend refund does NOT inflate monthly income (net_amount_vnd of refund was allocated to 0)!
     expect(snap.body.reimbursementLinks.length).toBe(1);
   });
+
+  it('records custom occurredAt date/time on manual transactions and safely clears all transactions via /api/finance/transactions/clear-all', async () => {
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'clearall@friends.vn',
+      password: 'password123',
+      displayName: 'Clear All Tester',
+      withSampleData: false,
+    });
+    expect(reg.status).toBe(201);
+    const token = reg.body.token as string;
+
+    const init0 = await request(app)
+      .get('/api/finance/init')
+      .set('Authorization', `Bearer ${token}`);
+    const wsId = init0.body.activeWorkspaceId as string;
+    const wallet = (init0.body.accounts as Array<{ id: string; kind: string }>).find(
+      (a) => a.kind !== 'CREDIT'
+    )!;
+    const cat = (init0.body.categories as Array<{ id: string; kind: string }>).find(
+      (c) => c.kind === 'EXPENSE'
+    )!;
+
+    await request(app)
+      .patch(`/api/finance/accounts/${wallet.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ balanceVnd: 2_000_000 });
+
+    // Create 2 manual transactions on a custom backdated date: 2026-11-15 (VN time 09:30 & 14:15)
+    const tx1 = await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: wallet.id,
+        categoryId: cat.id,
+        type: 'EXPENSE',
+        amountVnd: 120_000,
+        note: 'Ăn sáng quá khứ',
+        occurredAt: '2026-11-15T02:30:00.000Z',
+      });
+    expect(tx1.status).toBe(201);
+
+    const tx2 = await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: wallet.id,
+        categoryId: cat.id,
+        type: 'EXPENSE',
+        amountVnd: 80_000,
+        note: 'Cà phê chiều quá khứ',
+        occurredAt: '2026-11-15T07:15:00.000Z',
+      });
+    expect(tx2.status).toBe(201);
+
+    // Verify stats for 2026-11 sees exactly 2 total transactions and 2 on 2026-11-15
+    const statsRes = await request(app)
+      .get(`/api/finance/stats?workspaceId=${wsId}&month=2026-11`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body.stats.transactions.length).toBe(2);
+    const day15 = statsRes.body.stats.calendarDays.find(
+      (d: { date: string }) => d.date === '2026-11-15'
+    );
+    expect(day15.txCount).toBe(2);
+    expect(day15.expenseVnd).toBe(200_000);
+
+    // Clear all transactions while KEEPING wallet balance (1,800,000đ)
+    const clearKeepRes = await request(app)
+      .post('/api/finance/transactions/clear-all')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ scope: 'ALL', resetBalancesToZero: false });
+    expect(clearKeepRes.status).toBe(200);
+    expect(clearKeepRes.body.deletedTransactions).toBe(2);
+
+    let snap = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(snap.body.recentTransactions.length).toBe(0);
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === wallet.id).balance_vnd).toBe(
+      1_800_000
+    );
+    // Wallets & categories preserved
+    expect(snap.body.categories.length).toBeGreaterThan(0);
+
+    // Add 1 more tx, then clear ALL with resetBalancesToZero: true
+    await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: wallet.id,
+        categoryId: cat.id,
+        type: 'EXPENSE',
+        amountVnd: 50_000,
+        note: 'Test reset 0đ',
+      });
+
+    const clearZeroRes = await request(app)
+      .post('/api/finance/transactions/clear-all')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ scope: 'ALL', resetBalancesToZero: true });
+    expect(clearZeroRes.status).toBe(200);
+    expect(clearZeroRes.body.deletedTransactions).toBe(1);
+
+    snap = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(snap.body.recentTransactions.length).toBe(0);
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === wallet.id).balance_vnd).toBe(0);
+  });
 });

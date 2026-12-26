@@ -38,6 +38,14 @@ interface HomeSafeToSpendProps {
   onNotify: (msg: string) => void;
 }
 
+function getNowLocalDatetimeInput(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
 export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   summary,
   workspaces,
@@ -76,6 +84,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const [manualCatId, setManualCatId] = useState('');
   const [manualAccId, setManualAccId] = useState('');
   const [manualToAccId, setManualToAccId] = useState('');
+  const [manualDateTime, setManualDateTime] = useState<string>(getNowLocalDatetimeInput);
   const [manualReimb, setManualReimb] = useState(false);
 
   // Cash Reconcile & Wallet Editor state
@@ -111,6 +120,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   ) => {
     setManualDir(mode);
     setManualReimb(precheckReimb);
+    setManualDateTime(getNowLocalDatetimeInput());
     const firstAcc = cashAccount?.id ?? wsAccounts[0]?.id ?? '';
     setManualAccId(firstAcc);
     const secondAcc =
@@ -181,6 +191,11 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
       return;
     }
 
+    const occurredAtIso =
+      manualDateTime && Number.isFinite(Date.parse(manualDateTime))
+        ? new Date(manualDateTime).toISOString()
+        : undefined;
+
     setSubmitting(true);
     try {
       if (manualDir === 'TRANSFER') {
@@ -196,6 +211,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             toAccountId: manualToAccId,
             amountVnd: amt,
             note: manualNote.trim() || undefined,
+            occurredAt: occurredAtIso,
           }),
         });
         setActiveSheet(null);
@@ -224,6 +240,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           type: manualDir,
           amountVnd: amt,
           note: manualNote.trim() || chosenCat?.name || 'Giao dịch',
+          occurredAt: occurredAtIso,
           isReimbursable: manualDir === 'EXPENSE' && manualReimb,
         }),
       });
@@ -1040,6 +1057,36 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                     )}
                   </>
                 )}
+
+                {/* Date & Time Picker for Khoản Chi / Khoản Thu / Chuyển ví */}
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 4,
+                    }}
+                  >
+                    <label className="field-label" htmlFor="manual-datetime-input" style={{ marginBottom: 0 }}>
+                      📅 Ngày &amp; giờ giao dịch
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setManualDateTime(getNowLocalDatetimeInput())}
+                      style={{ fontSize: 11.5, color: 'var(--brand-orange)', fontWeight: 700 }}
+                    >
+                      Đặt lại Hiện tại
+                    </button>
+                  </div>
+                  <input
+                    id="manual-datetime-input"
+                    className="text-input num"
+                    type="datetime-local"
+                    value={manualDateTime}
+                    onChange={(e) => setManualDateTime(e.target.value)}
+                  />
+                </div>
 
                 <button
                   type="button"

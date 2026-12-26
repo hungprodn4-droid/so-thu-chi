@@ -336,6 +336,8 @@ export const App: React.FC = () => {
         {activeTab === 'connect' && (
           <ConnectAndSimulatorPage
             user={user}
+            activeWorkspaceId={activeWorkspace?.id}
+            activeWorkspaceName={activeWorkspace?.name}
             onUserUpdated={setUser}
             onRefreshFinance={() => loadFinanceData(activeWorkspace?.id)}
             onLogout={handleLogout}

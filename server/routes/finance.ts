@@ -808,12 +808,97 @@ financeRouter.post('/transactions', (req: AuthedRequest, res) => {
       isReimbursable: direction === 'EXPENSE' && Boolean(isReimbursable),
       forceConfirmed: true,
     });
+
+    // If user backdated the transaction, clear cached balance_after_vnd on that wallet so historical balances stay exact
+    const txAccId = typeof result.transaction?.account_id === 'string' ? result.transaction.account_id : null;
+    if (occurredAt && txAccId && Date.parse(occurredAt) < Date.now() - 60_000) {
+      db.prepare(
+        'UPDATE transactions SET balance_after_vnd = NULL WHERE user_id = ? AND account_id = ?'
+      ).run(req.user!.id, txAccId);
+    }
+
     res.status(201).json(result);
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Không thể lưu giao dịch.',
     });
   }
+});
+
+// Clear ALL transactions (either across all workspaces or a single workspace), with optional balance reset
+financeRouter.post('/transactions/clear-all', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+  const { scope = 'ALL', workspaceId, resetBalancesToZero = false } = req.body as {
+    scope?: 'ALL' | 'WORKSPACE';
+    workspaceId?: string;
+    resetBalancesToZero?: boolean;
+  };
+
+  if (scope === 'WORKSPACE') {
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Thiếu mã sổ cần xóa giao dịch.' });
+      return;
+    }
+    const ws = db
+      .prepare('SELECT id, name FROM workspaces WHERE id = ? AND user_id = ?')
+      .get(workspaceId, userId) as { id: string; name: string } | undefined;
+    if (!ws) {
+      res.status(404).json({ error: 'Không tìm thấy sổ chi tiêu.' });
+      return;
+    }
+
+    let deletedTransactions = 0;
+    db.transaction(() => {
+      db.prepare(
+        `DELETE FROM reimbursement_links
+         WHERE user_id = ?
+           AND (
+             expense_tx_id IN (SELECT id FROM transactions WHERE user_id = ? AND workspace_id = ?)
+             OR refund_tx_id IN (SELECT id FROM transactions WHERE user_id = ? AND workspace_id = ?)
+           )`
+      ).run(userId, userId, ws.id, userId, ws.id);
+
+      const delRes = db
+        .prepare('DELETE FROM transactions WHERE user_id = ? AND workspace_id = ?')
+        .run(userId, ws.id);
+      deletedTransactions = delRes.changes;
+
+      if (resetBalancesToZero) {
+        db.prepare('UPDATE accounts SET balance_vnd = 0 WHERE user_id = ? AND workspace_id = ?').run(
+          userId,
+          ws.id
+        );
+      }
+    })();
+
+    res.json({
+      ok: true,
+      scope: 'WORKSPACE',
+      workspaceName: ws.name,
+      deletedTransactions,
+      resetBalancesToZero: Boolean(resetBalancesToZero),
+    });
+    return;
+  }
+
+  let deletedTransactions = 0;
+  db.transaction(() => {
+    db.prepare('DELETE FROM reimbursement_links WHERE user_id = ?').run(userId);
+    const delRes = db.prepare('DELETE FROM transactions WHERE user_id = ?').run(userId);
+    deletedTransactions = delRes.changes;
+
+    if (resetBalancesToZero) {
+      db.prepare('UPDATE accounts SET balance_vnd = 0 WHERE user_id = ?').run(userId);
+    }
+  })();
+
+  res.json({
+    ok: true,
+    scope: 'ALL',
+    deletedTransactions,
+    resetBalancesToZero: Boolean(resetBalancesToZero),
+  });
 });
 
 // Direct Wallet-to-Wallet Transfer (Chuyển ví: deducts source wallet, credits destination wallet, 0đ expense/income!)

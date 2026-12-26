@@ -7,6 +7,7 @@ import {
   Share2,
   Smartphone,
   Terminal,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import { GmailScannerCard } from '../components/GmailScannerCard.tsx';
@@ -21,6 +22,8 @@ import type { UserProfile } from '../types.ts';
 
 interface ConnectAndSimulatorPageProps {
   user: UserProfile;
+  activeWorkspaceId?: string;
+  activeWorkspaceName?: string;
   onUserUpdated: (u: UserProfile) => void;
   onRefreshFinance: () => Promise<void>;
   onLogout: () => void;
@@ -29,6 +32,8 @@ interface ConnectAndSimulatorPageProps {
 
 export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = ({
   user,
+  activeWorkspaceId,
+  activeWorkspaceName,
   onUserUpdated,
   onRefreshFinance,
   onLogout,
@@ -39,6 +44,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   const [telegramBotToken, setTelegramBotToken] = useState('');
   const [pairingCode, setPairingCode] = useState<string | null>(user.telegramLinkCode);
   const [simRunning, setSimRunning] = useState(false);
+
+  // Clear All Transactions confirmation modal state
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearScope, setClearScope] = useState<'ALL' | 'WORKSPACE'>('ALL');
+  const [clearResetBalances, setClearResetBalances] = useState(false);
+  const [clearConfirmText, setClearConfirmText] = useState('');
+  const [clearingAll, setClearingAll] = useState(false);
 
   // Remote Bank Parser tester state
   const [parserVersion, setParserVersion] = useState('');
@@ -222,6 +234,47 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
     }
   };
 
+  const handleClearAllTransactions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const norm = clearConfirmText
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase();
+    if (norm !== 'XOA') {
+      onNotify('Vui lòng gõ chữ XOA vào ô xác nhận để xóa hết giao dịch.');
+      return;
+    }
+
+    setClearingAll(true);
+    try {
+      const res = await apiFetch<{
+        deletedTransactions: number;
+        resetBalancesToZero: boolean;
+      }>('/api/finance/transactions/clear-all', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: clearScope,
+          workspaceId: clearScope === 'WORKSPACE' ? activeWorkspaceId : undefined,
+          resetBalancesToZero: clearResetBalances,
+        }),
+      });
+      setShowClearModal(false);
+      setClearConfirmText('');
+      setClearResetBalances(false);
+      await onRefreshFinance();
+      onNotify(
+        res.resetBalancesToZero
+          ? `Đã xóa sạch ${res.deletedTransactions} giao dịch và đặt số dư ví về 0đ!`
+          : `Đã xóa sạch ${res.deletedTransactions} giao dịch (giữ nguyên số dư ví)!`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể xóa dữ liệu giao dịch.');
+    } finally {
+      setClearingAll(false);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     try {
@@ -312,6 +365,46 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           >
             <Download size={14} />
             Sao lưu
+          </button>
+        </div>
+
+        {/* Clear All Transactions Danger Row */}
+        <div
+          style={{
+            borderTop: '1px solid var(--hairline)',
+            paddingTop: 10,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--coral-700)' }}>
+              🗑️ Xóa hết dữ liệu giao dịch
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Làm sạch lịch sử thu chi (giữ nguyên ví, danh mục &amp; cài đặt).
+            </div>
+          </div>
+          <button
+            id="open-clear-all-tx-btn"
+            type="button"
+            className="secondary-btn"
+            style={{
+              flexShrink: 0,
+              color: 'var(--coral-700)',
+              borderColor: 'var(--coral-700)',
+            }}
+            onClick={() => {
+              setClearScope('ALL');
+              setClearResetBalances(false);
+              setClearConfirmText('');
+              setShowClearModal(true);
+            }}
+          >
+            <Trash2 size={14} />
+            Xóa hết
           </button>
         </div>
       </section>
@@ -641,6 +734,130 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           Đăng xuất
         </button>
       </section>
+
+      {/* 2-Step Confirmation Modal: Clear All Transactions */}
+      {showClearModal && (
+        <div className="modal-backdrop" onClick={() => !clearingAll && setShowClearModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <form className="form-stack" onSubmit={handleClearAllTransactions}>
+              <div className="section-heading">
+                <span style={{ color: 'var(--coral-700)' }}>🗑️ Xóa hết dữ liệu giao dịch</span>
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={() => setShowClearModal(false)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div
+                style={{
+                  background: '#FFF1F0',
+                  border: '1px solid #FFCCC7',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  fontSize: 12.5,
+                  color: '#A8071A',
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong>Lưu ý:</strong> Thao tác này không thể hoàn tác. Bạn nên bấm{' '}
+                <strong>Sao lưu</strong> trước nếu cần giữ lại lịch sử cũ. Các Ví, Danh mục và Cài
+                đặt của bạn vẫn được giữ nguyên.
+              </div>
+
+              <div>
+                <label className="field-label">Phạm vi xóa</label>
+                <div style={{ display: 'grid', gridTemplateColumns: activeWorkspaceId ? '1fr 1fr' : '1fr', gap: 8 }}>
+                  <button
+                    type="button"
+                    className={clearScope === 'ALL' ? 'primary-btn' : 'secondary-btn'}
+                    style={{
+                      height: 36,
+                      fontSize: 12.5,
+                      ...(clearScope === 'ALL' ? { background: 'var(--coral-700)' } : {}),
+                    }}
+                    onClick={() => setClearScope('ALL')}
+                  >
+                    Tất cả các sổ
+                  </button>
+                  {activeWorkspaceId && (
+                    <button
+                      type="button"
+                      className={clearScope === 'WORKSPACE' ? 'primary-btn' : 'secondary-btn'}
+                      style={{
+                        height: 36,
+                        fontSize: 12.5,
+                        ...(clearScope === 'WORKSPACE' ? { background: 'var(--coral-700)' } : {}),
+                      }}
+                      onClick={() => setClearScope('WORKSPACE')}
+                    >
+                      Chỉ sổ: {activeWorkspaceName || 'Hiện tại'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 12.5,
+                  color: 'var(--ink-primary)',
+                  background: 'var(--bg-subtle)',
+                  padding: '9px 10px',
+                  borderRadius: 10,
+                }}
+              >
+                <input
+                  id="clear-reset-balances-checkbox"
+                  type="checkbox"
+                  checked={clearResetBalances}
+                  onChange={(e) => setClearResetBalances(e.target.checked)}
+                />
+                <span>Đồng thời đặt số dư các ví về 0đ (bỏ chọn để giữ nguyên số dư hiện tại)</span>
+              </label>
+
+              <div>
+                <label className="field-label" htmlFor="clear-confirm-input">
+                  Gõ chữ <strong>XOA</strong> để xác nhận xóa:
+                </label>
+                <input
+                  id="clear-confirm-input"
+                  className="text-input"
+                  type="text"
+                  placeholder="Gõ XOA"
+                  value={clearConfirmText}
+                  onChange={(e) => setClearConfirmText(e.target.value)}
+                  autoComplete="off"
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 8 }}>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={clearingAll}
+                  onClick={() => setShowClearModal(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  id="confirm-clear-all-tx-btn"
+                  type="submit"
+                  className="primary-btn"
+                  disabled={clearingAll}
+                  style={{ background: 'var(--coral-700)' }}
+                >
+                  {clearingAll ? 'Đang xóa...' : 'Xác nhận xóa hết'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </>
   );
 };

@@ -258,57 +258,96 @@ export const StatsPage: React.FC<StatsPageProps> = ({
         </button>
       </section>
 
-      {/* Clean 3-Stat Monthly Strip */}
+      {/* Clean Monthly Summary Strip: Thu / Chi / Chênh lệch + Tổng giao dịch */}
       <section
         className="surface-card"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: 6,
-          padding: '12px 10px',
-          textAlign: 'center',
+          padding: '12px 10px 10px',
           marginBottom: 0,
         }}
       >
-        <div>
-          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Tổng Thu</div>
-          <div
-            className="num"
-            style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--brand-teal)', marginTop: 2 }}
-          >
-            +{formatVnd(stats?.totalIncomeVnd ?? 0)}
-          </div>
-        </div>
         <div
           style={{
-            borderLeft: '1px solid var(--hairline)',
-            borderRight: '1px solid var(--hairline)',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 6,
+            textAlign: 'center',
           }}
         >
-          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Tổng Chi</div>
-          <div
-            className="num"
-            style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--brand-orange)', marginTop: 2 }}
-          >
-            -{formatVnd(stats?.totalExpenseVnd ?? 0)}
+          <div>
+            <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Tổng Thu</div>
+            <div
+              className="num"
+              style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--brand-teal)', marginTop: 2 }}
+            >
+              +{formatVnd(stats?.totalIncomeVnd ?? 0)}
+            </div>
           </div>
-        </div>
-        <div>
-          <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Chênh lệch</div>
           <div
-            className="num"
             style={{
-              fontSize: 13.5,
-              fontWeight: 800,
-              color:
-                (stats?.netCashflowVnd ?? 0) >= 0 ? 'var(--brand-teal)' : 'var(--coral-700)',
-              marginTop: 2,
+              borderLeft: '1px solid var(--hairline)',
+              borderRight: '1px solid var(--hairline)',
             }}
           >
-            {(stats?.netCashflowVnd ?? 0) >= 0 ? '+' : ''}
-            {formatVnd(stats?.netCashflowVnd ?? 0)}
+            <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Tổng Chi</div>
+            <div
+              className="num"
+              style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--brand-orange)', marginTop: 2 }}
+            >
+              -{formatVnd(stats?.totalExpenseVnd ?? 0)}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Chênh lệch</div>
+            <div
+              className="num"
+              style={{
+                fontSize: 13.5,
+                fontWeight: 800,
+                color:
+                  (stats?.netCashflowVnd ?? 0) >= 0 ? 'var(--brand-teal)' : 'var(--coral-700)',
+                marginTop: 2,
+              }}
+            >
+              {(stats?.netCashflowVnd ?? 0) >= 0 ? '+' : ''}
+              {formatVnd(stats?.netCashflowVnd ?? 0)}
+            </div>
           </div>
         </div>
+
+        {/* Monthly Total Transactions Counter Row */}
+        {(() => {
+          const allMonthTxs = stats?.transactions ?? [];
+          const expCount = allMonthTxs.filter((t) => t.type === 'EXPENSE').length;
+          const incCount = allMonthTxs.filter((t) => t.type === 'INCOME').length;
+          const trfCount = allMonthTxs.filter((t) => t.type === 'TRANSFER').length;
+          return (
+            <div
+              id="stats-monthly-total-tx"
+              style={{
+                marginTop: 10,
+                paddingTop: 9,
+                borderTop: '1px solid var(--hairline)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12,
+              }}
+            >
+              <span>
+                🧾 Tổng giao dịch tháng:{' '}
+                <strong className="num" style={{ color: 'var(--ink-primary)' }}>
+                  {allMonthTxs.length} GD
+                </strong>
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }} className="num">
+                {expCount} chi • {incCount} thu
+                {trfCount > 0 ? ` • ${trfCount} chuyển ví` : ''}
+              </span>
+            </div>
+          );
+        })()}
       </section>
 
       {/* Clean 2-Mode View Switcher: Full-Month Daily Calendar vs Category Charts */}
@@ -382,7 +421,7 @@ export const StatsPage: React.FC<StatsPageProps> = ({
               {stats.calendarDays.map((day) => {
                 const isSelected = selectedDate === day.date;
                 const isToday = stats.todayVnDate === day.date;
-                const hasActivity = day.incomeVnd > 0 || day.expenseVnd > 0;
+                const hasActivity = day.incomeVnd > 0 || day.expenseVnd > 0 || day.txCount > 0;
                 return (
                   <button
                     key={day.date}
@@ -408,8 +447,8 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             <div className="section-heading" style={{ marginBottom: 8 }}>
               <span style={{ fontSize: 13.5 }}>
                 {selectedDayInfo
-                  ? `Chi tiết ngày ${String(selectedDayInfo.day).padStart(2, '0')}/${String(stats.month).padStart(2, '0')}`
-                  : `Tất cả giao dịch ${monthTitle} (${stats.transactions.length})`}
+                  ? `Chi tiết ngày ${String(selectedDayInfo.day).padStart(2, '0')}/${String(stats.month).padStart(2, '0')} (${visibleTxs.length} GD)`
+                  : `Tất cả giao dịch ${monthTitle} (${stats.transactions.length} GD)`}
               </span>
               {selectedDate ? (
                 <button
@@ -439,28 +478,42 @@ export const StatsPage: React.FC<StatsPageProps> = ({
 
             {selectedDayInfo && (
               <div
+                id="stats-daily-summary-strip"
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 6,
                   background: 'var(--bg-subtle)',
-                  padding: '7px 10px',
-                  borderRadius: 8,
+                  padding: '8px 10px',
+                  borderRadius: 10,
                   fontSize: 12,
                   marginBottom: 8,
+                  textAlign: 'center',
                 }}
               >
-                <span>
-                  Thu:{' '}
-                  <strong className="num" style={{ color: 'var(--brand-teal)' }}>
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>Tổng giao dịch</div>
+                  <strong className="num" style={{ fontSize: 13, color: 'var(--ink-primary)' }}>
+                    {visibleTxs.length} GD
+                  </strong>
+                </div>
+                <div
+                  style={{
+                    borderLeft: '1px solid var(--hairline)',
+                    borderRight: '1px solid var(--hairline)',
+                  }}
+                >
+                  <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>Thu trong ngày</div>
+                  <strong className="num" style={{ fontSize: 12.5, color: 'var(--brand-teal)' }}>
                     +{formatVnd(selectedDayInfo.incomeVnd)}
                   </strong>
-                </span>
-                <span>
-                  Chi:{' '}
-                  <strong className="num" style={{ color: 'var(--brand-orange)' }}>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>Chi trong ngày</div>
+                  <strong className="num" style={{ fontSize: 12.5, color: 'var(--brand-orange)' }}>
                     -{formatVnd(selectedDayInfo.expenseVnd)}
                   </strong>
-                </span>
+                </div>
               </div>
             )}
 
