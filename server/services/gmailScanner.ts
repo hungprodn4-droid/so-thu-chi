@@ -139,39 +139,58 @@ function isAlreadyRecorded(
   userId: string,
   receipt: ParsedEmailReceipt
 ): boolean {
-  // 1. Exact dedup_hash match (same email / same MB ref number)
+  // 1. Exact dedup_hash match (same email / same bank ref number)
   const exact = db
     .prepare('SELECT id FROM transactions WHERE user_id = ? AND dedup_hash = ? LIMIT 1')
     .get(userId, receipt.dedupHash);
   if (exact) return true;
 
-  // 2. Fuzzy anti-duplicate against NotifyHook / manual entry (±5 minutes, exact same amount)
+  // 2. Fuzzy anti-duplicate against NotifyHook / Automate / manual entry (±90 seconds, exact same amount).
+  // Note: If another row already exists from a DIFFERENT Gmail email (different exact occurred_at > 15s apart
+  // and tagged with '[GMAIL]'), do NOT falsely drop a 2nd distinct card swipe of the same price!
   const ms = Date.parse(receipt.occurredAt);
   if (!Number.isFinite(ms)) return false;
-  const minIso = new Date(ms - 5 * 60 * 1000).toISOString();
-  const maxIso = new Date(ms + 5 * 60 * 1000).toISOString();
+  const minIso = new Date(ms - 90 * 1000).toISOString();
+  const maxIso = new Date(ms + 90 * 1000).toISOString();
 
-  const near = db
+  const nearRows = db
     .prepare(
-      `SELECT id FROM transactions
+      `SELECT id, occurred_at, raw_source_text FROM transactions
        WHERE user_id = ?
          AND amount_vnd = ?
          AND review_status != 'IGNORED'
          AND (type = ? OR type = 'TRANSFER')
          AND occurred_at >= ?
          AND occurred_at <= ?
-       LIMIT 1`
+       LIMIT 5`
     )
-    .get(userId, receipt.amountVnd, receipt.direction, minIso, maxIso);
+    .all(userId, receipt.amountVnd, receipt.direction, minIso, maxIso) as Array<{
+    id: string;
+    occurred_at: string;
+    raw_source_text: string | null;
+  }>;
 
-  return Boolean(near);
+  for (const row of nearRows) {
+    const isOtherGmail = (row.raw_source_text ?? '').startsWith('[GMAIL]');
+    const diffSec = Math.abs(Date.parse(row.occurred_at) - ms) / 1000;
+    if (isOtherGmail && diffSec > 10) {
+      // Two distinct bank receipt emails with different timestamps -> both are real transactions!
+      continue;
+    }
+    return true;
+  }
+
+  return false;
 }
 
 function looksLikeBankEmailEnvelope(fromText: string, subjectText: string): boolean {
   const f = fromText.toLowerCase();
   const s = subjectText.toLowerCase();
   if (BANK_SENDER_KEYWORDS.some((kw) => f.includes(kw))) return true;
-  if (BANK_SUBJECT_KEYWORDS.some((kw) => s.includes(kw)) && /bank|mb|vcb|tcb|momo|shopee|grab|the|thẻ/i.test(`${f} ${s}`)) {
+  if (
+    BANK_SUBJECT_KEYWORDS.some((kw) => s.includes(kw)) &&
+    /bank|mb|vcb|tcb|momo|shopee|grab|the|thẻ|visa|master|jcb|credit|card/i.test(`${f} ${s}`)
+  ) {
     return true;
   }
   return false;
@@ -201,7 +220,7 @@ export async function scanGmailReceipts(params: {
     const lock = await client.getMailboxLock('INBOX', { readOnly: true });
     try {
       const uids = await client.search({ since: imapSince }, { uid: true });
-      const targetUids = Array.isArray(uids) ? uids.slice(-600) : [];
+      const targetUids = Array.isArray(uids) ? uids.slice(-1000) : [];
 
       if (targetUids.length > 0) {
         // Phase 1: Lightweight envelope scan to filter only bank/receipt emails (fast!)
@@ -218,8 +237,8 @@ export async function scanGmailReceipts(params: {
           }
         }
 
-        // Phase 2: Download and parse only matching bank/receipt emails (cap at 200 newest)
-        const toParseUids = candidateUids.slice(-200);
+        // Phase 2: Download and parse only matching bank/receipt emails (cap at 350 newest)
+        const toParseUids = candidateUids.slice(-350);
         if (toParseUids.length > 0) {
           for await (const msg of client.fetch(toParseUids, { source: true, uid: true }, { uid: true })) {
             if (!msg.source) continue;
@@ -305,7 +324,7 @@ export async function scanGmailReceipts(params: {
         counterparty: r.counterparty,
         counterpartyAccount: r.counterpartyAccount,
         note: r.note,
-        rawSourceText: r.rawSnippet,
+        rawSourceText: `[GMAIL] ${r.rawSnippet}`,
         source: 'WEBHOOK',
         occurredAt: r.occurredAt,
         dedupHash: r.dedupHash,

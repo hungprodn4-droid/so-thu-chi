@@ -227,20 +227,28 @@ export function parseBankNotification(
   const pkgLower = (input.packageName ?? '').trim().toLowerCase();
   const senderLower = `${input.sender ?? ''} ${input.title ?? ''}`.trim().toLowerCase();
 
-  // Rank candidate institutions so matched packageName or sender comes first
+  const combinedLower = combinedText.toLowerCase();
+  const hasCardCue =
+    /(?:thẻ\s*(?:tín dụng|visa|master|jcb|mb|quốc tế)?|the\s*(?:tin dung|visa|master|jcb|mb)|hạn mức|han muc|số thẻ|so the|thông tin thẻ|thong tin the|giao dịch thẻ|giao dich the|credit\s*card|\bvisa\b|\bmastercard\b|\bjcb\b)/i.test(
+      combinedLower
+    ) && !/^\s*(?:sd\s*)?tk\s*[:\d*x]/i.test(combinedLower);
+
+  // Rank candidate institutions so credit card cues win over bank debit accounts when text is clearly a card swipe
   const ranked = [...config.institutions].sort((a, b) => {
     const score = (inst: InstitutionParserConfig) => {
-      if (pkgLower && inst.packageNames.some((p) => p.toLowerCase() === pkgLower)) return 100;
+      let pts = 0;
+      if (hasCardCue && inst.kind === 'CREDIT') pts += 150;
+      if (pkgLower && inst.packageNames.some((p) => p.toLowerCase() === pkgLower)) pts += 100;
       if (
         senderLower &&
         inst.senderAliases.some((s) => senderLower.includes(s.toLowerCase()))
       ) {
-        return 60;
+        pts += 60;
       }
-      if (inst.senderAliases.some((s) => combinedText.toLowerCase().includes(s.toLowerCase()))) {
-        return 30;
+      if (inst.senderAliases.some((s) => combinedLower.includes(s.toLowerCase()))) {
+        pts += 30;
       }
-      return 0;
+      return pts;
     };
     return score(b) - score(a);
   });

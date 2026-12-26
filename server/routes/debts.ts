@@ -413,6 +413,171 @@ debtsRouter.post('/pay-credit-card', (req: AuthedRequest, res) => {
   });
 });
 
+// Flexibly edit any debt or installment (title, kind, amounts, installments, due date, status, note)
+debtsRouter.patch('/:id', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+  const debtId = String(req.params.id);
+
+  const existing = db
+    .prepare('SELECT * FROM debts WHERE id = ? AND user_id = ?')
+    .get(debtId, userId) as
+    | {
+        id: string;
+        kind: 'LEND' | 'BORROW' | 'INSTALLMENT';
+        person_or_title: string;
+        total_amount_vnd: number;
+        remaining_amount_vnd: number;
+        monthly_installment_vnd: number;
+        total_months: number;
+        paid_months: number;
+        due_day_of_month: number | null;
+        due_date: string | null;
+        note: string | null;
+        status: 'OPEN' | 'SETTLED';
+      }
+    | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Không tìm thấy khoản nợ/trả góp cần sửa.' });
+    return;
+  }
+
+  const {
+    kind,
+    personOrTitle,
+    totalAmountVnd,
+    remainingAmountVnd,
+    totalMonths,
+    paidMonths,
+    monthlyInstallmentVnd,
+    dueDayOfMonth,
+    dueDate,
+    note,
+    status,
+  } = req.body as {
+    kind?: 'LEND' | 'BORROW' | 'INSTALLMENT';
+    personOrTitle?: string;
+    totalAmountVnd?: number;
+    remainingAmountVnd?: number;
+    totalMonths?: number;
+    paidMonths?: number;
+    monthlyInstallmentVnd?: number;
+    dueDayOfMonth?: number | null;
+    dueDate?: string | null;
+    note?: string | null;
+    status?: 'OPEN' | 'SETTLED';
+  };
+
+  const nextKind: 'LEND' | 'BORROW' | 'INSTALLMENT' =
+    kind === 'LEND' || kind === 'BORROW' || kind === 'INSTALLMENT' ? kind : existing.kind;
+  const nextTitle =
+    typeof personOrTitle === 'string' && personOrTitle.trim()
+      ? personOrTitle.trim()
+      : existing.person_or_title;
+  const nextTotal =
+    typeof totalAmountVnd === 'number' && Number.isFinite(totalAmountVnd) && totalAmountVnd > 0
+      ? Math.round(totalAmountVnd)
+      : existing.total_amount_vnd;
+
+  let nextTotalMonths = existing.total_months;
+  let nextPaidMonths = existing.paid_months;
+  let nextMonthly = existing.monthly_installment_vnd;
+  let nextRemaining = existing.remaining_amount_vnd;
+
+  if (nextKind === 'INSTALLMENT') {
+    nextTotalMonths =
+      typeof totalMonths === 'number' && Number.isFinite(totalMonths) && totalMonths >= 1
+        ? Math.round(totalMonths)
+        : Math.max(1, existing.total_months || 12);
+    nextPaidMonths =
+      typeof paidMonths === 'number' && Number.isFinite(paidMonths)
+        ? Math.min(nextTotalMonths, Math.max(0, Math.round(paidMonths)))
+        : Math.min(nextTotalMonths, existing.paid_months);
+    nextMonthly =
+      typeof monthlyInstallmentVnd === 'number' &&
+      Number.isFinite(monthlyInstallmentVnd) &&
+      monthlyInstallmentVnd > 0
+        ? Math.round(monthlyInstallmentVnd)
+        : Math.round(nextTotal / nextTotalMonths);
+
+    if (typeof remainingAmountVnd === 'number' && Number.isFinite(remainingAmountVnd) && remainingAmountVnd >= 0) {
+      nextRemaining = Math.round(remainingAmountVnd);
+    } else if (
+      totalAmountVnd !== undefined ||
+      totalMonths !== undefined ||
+      paidMonths !== undefined
+    ) {
+      nextRemaining = Math.max(0, nextTotal - nextPaidMonths * nextMonthly);
+    }
+  } else {
+    nextTotalMonths = 0;
+    nextPaidMonths = 0;
+    nextMonthly = 0;
+    if (typeof remainingAmountVnd === 'number' && Number.isFinite(remainingAmountVnd) && remainingAmountVnd >= 0) {
+      nextRemaining = Math.round(remainingAmountVnd);
+    } else if (totalAmountVnd !== undefined) {
+      const paidSoFar = Math.max(0, existing.total_amount_vnd - existing.remaining_amount_vnd);
+      nextRemaining = Math.max(0, nextTotal - paidSoFar);
+    }
+  }
+
+  let nextStatus: 'OPEN' | 'SETTLED' =
+    status === 'OPEN' || status === 'SETTLED'
+      ? status
+      : nextRemaining === 0
+        ? 'SETTLED'
+        : 'OPEN';
+  if (status === 'SETTLED') {
+    nextRemaining = 0;
+    if (nextKind === 'INSTALLMENT') nextPaidMonths = nextTotalMonths;
+  } else if (status === 'OPEN' && nextRemaining === 0) {
+    nextRemaining = nextTotal;
+  }
+
+  const nextDueDay =
+    nextKind === 'INSTALLMENT'
+      ? dueDayOfMonth !== undefined
+        ? dueDayOfMonth
+        : existing.due_day_of_month ?? 25
+      : null;
+  const nextDueDate = dueDate !== undefined ? dueDate || null : existing.due_date;
+  const nextNote = note !== undefined ? (note ? note.trim() : null) : existing.note;
+
+  db.prepare(
+    `UPDATE debts
+     SET kind = ?,
+         person_or_title = ?,
+         total_amount_vnd = ?,
+         remaining_amount_vnd = ?,
+         monthly_installment_vnd = ?,
+         total_months = ?,
+         paid_months = ?,
+         due_day_of_month = ?,
+         due_date = ?,
+         note = ?,
+         status = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
+    nextKind,
+    nextTitle,
+    nextTotal,
+    nextRemaining,
+    nextMonthly,
+    nextTotalMonths,
+    nextPaidMonths,
+    nextDueDay,
+    nextDueDate,
+    nextNote,
+    nextStatus,
+    debtId,
+    userId
+  );
+
+  const updated = db.prepare('SELECT * FROM debts WHERE id = ?').get(debtId);
+  res.json({ ok: true, debt: updated });
+});
+
 debtsRouter.delete('/:id', (req: AuthedRequest, res) => {
   const db = getDb();
   db.prepare('DELETE FROM debts WHERE id = ? AND user_id = ?').run(

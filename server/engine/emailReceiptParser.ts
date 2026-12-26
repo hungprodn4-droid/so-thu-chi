@@ -144,14 +144,19 @@ export function cleanTransferContent(rawNote: string, senderNameHint?: string): 
 }
 
 /**
- * Parses VND strings including decimals like `(VND) 17,000.00`, `-75,000 VND`, `1.250.000 đ`.
+ * Parses VND strings including decimals like `(VND) 17,000.00`, `-75,000 VND`, `1.250.000 đ`,
+ * and foreign-currency card strings like `-5.00 USD (128,500 VND)` (always prioritizing the VND figure!).
  */
 export function parseEmailVndAmount(raw: string): number | null {
   const cleaned = raw.trim();
-  const m = cleaned.match(/([0-9][0-9.,\s]*)(?:\.\d{1,2})?(?!\d)/);
-  if (!m) return null;
 
-  let numStr = m[0].trim();
+  // 1. Prioritize an explicit VND/VNĐ/đ figure (avoids grabbing "5.00" from "-5.00 USD (128,500 VND)")
+  const vndBefore = cleaned.match(/\(?VND|VNĐ\)?[:\s+-]*([0-9][0-9.,\s]*(?:\.\d{1,2})?)/i);
+  const vndAfter = cleaned.match(/([0-9][0-9.,\s]*(?:\.\d{1,2})?)\s*(?:VND|VNĐ|đ\b)/i);
+  const candidate = vndAfter?.[1] ?? vndBefore?.[1] ?? cleaned.match(/([0-9][0-9.,\s]*)(?:\.\d{1,2})?(?!\d)/)?.[0];
+  if (!candidate) return null;
+
+  let numStr = candidate.trim();
   // Strip trailing `.00` or `,00` cents when followed by exactly 2 digits
   if (/[.,]\d{2}$/.test(numStr) && numStr.length > 3) {
     const beforeSep = numStr.slice(0, -3);
@@ -289,12 +294,16 @@ export function parseBankEmailReceipt(input: {
 
   const combinedNoAcc = stripVietnameseDiacritics(combinedText).toLowerCase();
 
-  // Ignore failed / OTP / pure promotional emails immediately
+  // Ignore failed / OTP / pure promotional emails immediately (never drop real card/transfer receipts that happen to have a promo footer!)
+  const hasRealTxSignal =
+    /giao dich thanh cong|giao dich gan nhat|so tien giao dich|gia tri giao dich|so tien thanh toan|thong tin the|so the|han muc tin dung/i.test(
+      combinedNoAcc
+    );
   if (
-    /giao dich khong thanh cong|giao dich that bai|ma otp|xac thuc otp|khuyen mai|uu dai/i.test(
+    /giao dich khong thanh cong|giao dich that bai|ma otp|xac thuc otp/i.test(
       `${subjectNoAcc}\n${combinedNoAcc}`
-    ) &&
-    !/giao dich thanh cong|giao dich gan nhat|so tien giao dich/i.test(combinedNoAcc)
+    ) ||
+    (/khuyen mai|uu dai|mo the ngay|san deal/i.test(subjectNoAcc) && !hasRealTxSignal)
   ) {
     return null;
   }
@@ -304,42 +313,89 @@ export function parseBankEmailReceipt(input: {
     /mb ebanking|ngan hang tmcp quan doi|dich vu the cua mb/i.test(combinedNoAcc);
 
   // =========================================================================
-  // 1. MB BANK CREDIT CARD EMAIL RECEIPT
+  // 1. UNIVERSAL VIETNAMESE CREDIT CARD EMAIL RECEIPT (MB Bank + VCB/TCB/VIB/VPBank/ACB/TPBank/HSBC...)
   // =========================================================================
-  if (isMbEmail && /thong tin the|giao dich gan nhat/i.test(combinedNoAcc)) {
-    const cardInfo = extractFieldValue(combinedText, ['thong tin the']);
-    const latestTxRaw = extractFieldValue(combinedText, ['giao dich gan nhat']);
-    const dateRaw = extractFieldValue(combinedText, ['ngay,\\s*gio giao dich', 'ngay gio giao dich', 'thoi gian']);
-    const noteRaw = extractFieldValue(combinedText, ['noi dung']);
+  const isCardEmail =
+    /thong tin the|giao dich gan nhat|giao dich the|the tin dung|han muc tin dung|han muc kha dung|don vi chap nhan the|so the/i.test(
+      `${subjectNoAcc}\n${combinedNoAcc}`
+    ) && !/tai khoan trich no/i.test(combinedNoAcc);
 
-    if (latestTxRaw) {
-      const amountVnd = parseEmailVndAmount(latestTxRaw);
+  if (isCardEmail) {
+    const cardInfo = extractFieldValue(combinedText, [
+      'thong tin the',
+      'so the',
+      'ma the',
+      'the tin dung',
+      'the',
+    ]);
+    const latestTxRaw = extractFieldValue(combinedText, [
+      'giao dich gan nhat(?:\\s*\\(vnd\\))?',
+      'so tien giao dich(?:\\s*\\(vnd\\))?',
+      'so tien quy doi',
+      'gia tri giao dich',
+      'so tien thanh toan',
+      'so tien chi tieu',
+      'so tien',
+    ]);
+    const dateRaw = extractFieldValue(combinedText, [
+      'ngay,\\s*gio giao dich',
+      'ngay gio giao dich',
+      'thoi gian giao dich',
+      'ngay giao dich',
+      'thoi gian',
+    ]);
+    const merchantRaw = extractFieldValue(combinedText, [
+      'don vi chap nhan the',
+      'dia diem giao dich',
+      'dia diem',
+      'merchant',
+      'tai',
+    ]);
+    const noteRaw = extractFieldValue(combinedText, ['noi dung giao dich', 'noi dung']);
+
+    // Fallback: inline signed/unsigned VND amount in card email if table label varied
+    const fallbackAmountRaw =
+      latestTxRaw ??
+      combinedText.match(/(?:giao dịch gần nhất|số tiền|chi tiêu|thanh toán)[^0-9+-]{0,20}([+-]?\s*[0-9][0-9.,]+\s*(?:VND|VNĐ|đ))/i)?.[1] ??
+      combinedText.match(/-\s*[0-9][0-9.,]+\s*(?:VND|VNĐ|đ)/i)?.[0];
+
+    if (fallbackAmountRaw) {
+      const amountVnd = parseEmailVndAmount(fallbackAmountRaw);
       if (amountVnd && amountVnd > 0) {
-        const noteNoAcc = stripVietnameseDiacritics(noteRaw ?? '').toLowerCase();
+        const noteNoAcc = stripVietnameseDiacritics(`${noteRaw ?? ''} ${subjectNoAcc}`).toLowerCase();
         const isIncome =
-          /^\s*\+/.test(latestTxRaw) || /hoan tien|thanh toan du no/i.test(noteNoAcc);
+          /^\s*\+/.test(fallbackAmountRaw) ||
+          /hoan tien|thanh toan du no|nop tien vao the|tra no the|cashback|hoan tra/i.test(noteNoAcc);
         const direction: 'EXPENSE' | 'INCOME' = isIncome ? 'INCOME' : 'EXPENSE';
-        const accountHint = extractLast4Digits(cardInfo);
+        const accountHint =
+          extractLast4Digits(cardInfo) ??
+          extractLast4Digits(
+            combinedText.match(/(?:thẻ|the|card)\s*(?:[a-z\s]{0,16})?([\d*xX.]{4,24})/i)?.[1]
+          );
         const occurredAt = dateRaw
           ? parseVietnamDateTimeToIso(dateRaw, input.emailDateIso)
           : input.emailDateIso ?? new Date().toISOString();
 
-        const merchantMatch = noteRaw?.match(/(?:tại|tai)\s+(.+)$/i);
-        const counterparty = merchantMatch?.[1]?.trim() || undefined;
-        const cleanNote = noteRaw?.trim() || `Quẹt thẻ MB *${accountHint ?? ''}`;
+        const merchantMatch = noteRaw?.match(/(?:tại|tai|at)\s+(.+)$/i);
+        const counterparty = merchantRaw?.trim() || merchantMatch?.[1]?.trim() || undefined;
+        const cardBankPrefix = isMbEmail ? 'Thẻ tín dụng MB' : 'Thẻ tín dụng';
+        const cleanNote =
+          noteRaw?.trim() ||
+          (counterparty ? `Quẹt thẻ tại ${counterparty}` : `${cardBankPrefix}${accountHint ? ` *${accountHint}` : ''}`);
 
-        const dedupHash = sha256Hex(
-          `${input.userId}|gmail|mb_card|${accountHint ?? ''}|${direction}|${amountVnd}|${occurredAt.slice(0, 16)}|${cleanNote.slice(0, 40)}`
-        );
+        const dedupAnchor = input.messageId
+          ? `msg:${input.messageId}`
+          : `${accountHint ?? ''}|${direction}|${amountVnd}|${occurredAt.slice(0, 19)}|${cleanNote.slice(0, 40)}`;
+        const dedupHash = sha256Hex(`${input.userId}|gmail|card|${dedupAnchor}`);
 
         return {
           institutionId: 'credit_card',
-          bankLabel: accountHint ? `Thẻ tín dụng MB *${accountHint}` : 'Thẻ tín dụng MB',
+          bankLabel: accountHint ? `${cardBankPrefix} *${accountHint}` : cardBankPrefix,
           accountHint,
           direction,
           amountVnd,
           counterparty,
-          note: cleanNote,
+          note: cleanNote.slice(0, 160),
           occurredAt,
           referenceId: input.messageId,
           dedupHash,

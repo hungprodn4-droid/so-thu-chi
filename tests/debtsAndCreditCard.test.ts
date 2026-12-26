@@ -901,4 +901,114 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(snap.body.recentTransactions.length).toBe(0);
     expect(snap.body.accounts.find((a: { id: string }) => a.id === wallet.id).balance_vnd).toBe(0);
   });
+
+  it('captures MB credit card Android notifications (dots/GD:/empty bigText), parses FX card emails, computes creditCardStats, and edits debts via PATCH', async () => {
+    const { parseBankEmailReceipt } = await import('../server/engine/emailReceiptParser.ts');
+
+    // 1. Foreign-currency credit card email with promo footer -> picks 128,500 VND (NOT 5 VND!)
+    const fxCardHtml = `
+      <table>
+        <tr><td>Số thẻ</td><td>452100.....1815</td></tr>
+        <tr><td>Số tiền giao dịch</td><td>-5.00 USD (128,500 VND)</td></tr>
+        <tr><td>Ngày giao dịch</td><td>2026-12-20 14:20:00</td></tr>
+        <tr><td>Đơn vị chấp nhận thẻ</td><td>APPLE.COM/BILL</td></tr>
+      </table>
+      <p>Ưu đãi hoàn tiền thẻ tín dụng lên đến 10%!</p>
+    `;
+    const fxParsed = parseBankEmailReceipt({
+      from: 'card@vib.com.vn',
+      subject: 'Thông báo giao dịch thẻ tín dụng',
+      htmlBody: fxCardHtml,
+      userId: 'u_fx',
+    });
+    expect(fxParsed).not.toBeNull();
+    expect(fxParsed?.institutionId).toBe('credit_card');
+    expect(fxParsed?.amountVnd).toBe(128500);
+    expect(fxParsed?.accountHint).toBe('1815');
+
+    // 2. Live Webhook ingest from com.mbmobile with empty bigText="" and MB dot card format 356433.....1815
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'ccstats@friends.vn',
+      password: 'password123',
+      displayName: 'CC Stats User',
+      withSampleData: false,
+    });
+    expect(reg.status).toBe(201);
+    const token = reg.body.token as string;
+    const webhookKey = reg.body.user.webhookKey as string;
+
+    const init0 = await request(app)
+      .get('/api/finance/init')
+      .set('Authorization', `Bearer ${token}`);
+    const wsId = init0.body.activeWorkspaceId as string;
+    const ccAcc = (init0.body.accounts as Array<{ id: string; kind: string }>).find(
+      (a) => a.kind === 'CREDIT'
+    )!;
+
+    // Simulate user saving hint with a leading asterisk "*1815"
+    await request(app)
+      .patch(`/api/finance/accounts/${ccAcc.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Thẻ MB JCB', accountNumberHint: '*1815', creditLimitVnd: 25_000_000 });
+
+    const whRes = await request(app)
+      .post(`/api/webhooks/ingest?key=${encodeURIComponent(webhookKey)}`)
+      .send({
+        app: 'com.mbmobile',
+        title: 'Thông báo giao dịch thẻ',
+        bigText: '',
+        text: 'Thẻ 356433.....1815 | GD: -175,000 VND lúc 20/12/2026 15:00 | HM còn lại: 24,825,000 VND | ND: Chi tiêu tại SHOPEEPAY1',
+      });
+    expect(whRes.status).toBe(201);
+    expect(whRes.body.engineUsed).toBe('BANK_PARSER:credit_card');
+    expect(whRes.body.transaction.account_id).toBe(ccAcc.id);
+    expect(whRes.body.transaction.amount_vnd).toBe(175_000);
+
+    // 3. Verify GET /api/finance/stats returns accurate creditCardStats
+    const statsRes = await request(app)
+      .get(`/api/finance/stats?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(statsRes.status).toBe(200);
+    const ccStats = statsRes.body.stats.creditCardStats;
+    expect(ccStats.totalSpentVnd).toBe(175_000);
+    expect(ccStats.txCount).toBe(1);
+    expect(ccStats.totalCurrentDebtVnd).toBe(175_000);
+    expect(ccStats.cards.find((c: { accountId: string }) => c.accountId === ccAcc.id).spentMonthVnd).toBe(
+      175_000
+    );
+
+    // 4. Verify flexible editing of Debt / Installment via PATCH /api/finance/debts/:id
+    const createDebtRes = await request(app)
+      .post('/api/finance/debts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        kind: 'INSTALLMENT',
+        personOrTitle: 'MacBook Air M4',
+        totalAmountVnd: 24_000_000,
+        totalMonths: 12,
+        paidMonths: 2,
+      });
+    expect(createDebtRes.status).toBe(201);
+    const debtId = createDebtRes.body.debt.id as string;
+
+    const editDebtRes = await request(app)
+      .patch(`/api/finance/debts/${debtId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        personOrTitle: 'MacBook Pro M4',
+        totalAmountVnd: 30_000_000,
+        totalMonths: 10,
+        paidMonths: 3,
+        dueDayOfMonth: 15,
+        note: 'Trả góp 0% MB Bank',
+      });
+    expect(editDebtRes.status).toBe(200);
+    expect(editDebtRes.body.debt.person_or_title).toBe('MacBook Pro M4');
+    expect(editDebtRes.body.debt.monthly_installment_vnd).toBe(3_000_000);
+    expect(editDebtRes.body.debt.remaining_amount_vnd).toBe(21_000_000);
+    expect(editDebtRes.body.debt.due_day_of_month).toBe(15);
+    expect(editDebtRes.body.debt.note).toBe('Trả góp 0% MB Bank');
+  });
 });

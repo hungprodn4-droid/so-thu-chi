@@ -85,15 +85,21 @@ webhooksRouter.post('/ingest', (req, res) => {
           workspaceId?: string;
         });
 
-  const rawText = (
-    body.bigText ??
-    body.text ??
-    body.content ??
-    body.body ??
-    body.message ??
-    body.textPreview ??
-    ''
-  ).trim();
+  const pickNonEmpty = (...vals: Array<string | undefined>): string => {
+    for (const v of vals) {
+      if (typeof v === 'string' && v.trim().length > 0) return v.trim();
+    }
+    return '';
+  };
+
+  const rawText = pickNonEmpty(
+    body.bigText,
+    body.text,
+    body.content,
+    body.body,
+    body.message,
+    body.textPreview
+  );
   if (!rawText) {
     res.status(400).json({ error: 'Nội dung thông báo (text) trống.' });
     return;

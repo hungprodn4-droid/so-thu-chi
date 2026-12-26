@@ -79,14 +79,19 @@ function resolveAccountAndWorkspace(
     : allAccounts;
   const pool = scoped.length > 0 ? scoped : allAccounts;
 
+  const digitsOnly = (s: string | null | undefined): string =>
+    (s ?? '').replace(/[^\d]/g, '');
+  const inputHintDigits = digitsOnly(input.accountHint);
+
   // 1. Exact institution + last-4 account hint match (crucial when user has Personal VCB + Business VCB!)
-  if (input.institutionId && input.accountHint) {
-    const exactHint = allAccounts.find(
-      (a) =>
-        a.institution_id === input.institutionId &&
-        a.account_number_hint &&
-        input.accountHint!.endsWith(a.account_number_hint)
-    );
+  if (input.institutionId && inputHintDigits.length >= 4) {
+    const exactHint = allAccounts.find((a) => {
+      const accDigits = digitsOnly(a.account_number_hint);
+      const sameInst =
+        a.institution_id === input.institutionId ||
+        (input.institutionId === 'credit_card' && a.kind === 'CREDIT');
+      return sameInst && accDigits.length >= 4 && inputHintDigits.endsWith(accDigits);
+    });
     if (exactHint) {
       return {
         accountId: exactHint.id,
@@ -96,19 +101,31 @@ function resolveAccountAndWorkspace(
     }
   }
 
-  // 1b. Last-4 account hint match (covers custom user-added banks like BIDV/VPBank where institution_id wasn't pre-filled)
-  if (input.accountHint && input.accountHint.length >= 4) {
-    const hintOnly = allAccounts.find(
-      (a) =>
-        a.account_number_hint &&
-        a.account_number_hint.length >= 4 &&
-        input.accountHint!.endsWith(a.account_number_hint)
-    );
+  // 1b. Last-4 account hint match (covers custom user-added banks/cards where institution_id wasn't pre-filled)
+  if (inputHintDigits.length >= 4) {
+    const hintOnly = allAccounts.find((a) => {
+      const accDigits = digitsOnly(a.account_number_hint);
+      return accDigits.length >= 4 && inputHintDigits.endsWith(accDigits);
+    });
     if (hintOnly) {
       return {
         accountId: hintOnly.id,
         workspaceId: hintOnly.workspace_id,
         accountName: hintOnly.name,
+      };
+    }
+  }
+
+  // 1c. Credit card transactions MUST route to a CREDIT account if one exists (never silently drop into Cash/Bank!)
+  if (input.institutionId === 'credit_card') {
+    const creditAcc =
+      pool.find((a) => a.kind === 'CREDIT') ??
+      allAccounts.find((a) => a.kind === 'CREDIT');
+    if (creditAcc) {
+      return {
+        accountId: creditAcc.id,
+        workspaceId: creditAcc.workspace_id,
+        accountName: creditAcc.name,
       };
     }
   }

@@ -136,7 +136,8 @@ export const StatsPage: React.FC<StatsPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [chartMode, setChartMode] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
-  const [activeView, setActiveView] = useState<'CALENDAR' | 'CHARTS'>('CALENDAR');
+  const [activeView, setActiveView] = useState<'CALENDAR' | 'CHARTS' | 'CREDIT'>('CALENDAR');
+  const [selectedCardId, setSelectedCardId] = useState<string>('ALL');
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
   const loadStats = useCallback(async () => {
@@ -348,14 +349,53 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             </div>
           );
         })()}
+
+        {/* Quick Credit Card Spending Strip inside Monthly Summary */}
+        {stats?.creditCardStats &&
+          (stats.creditCardStats.txCount > 0 || stats.creditCardStats.totalCurrentDebtVnd > 0) && (
+            <button
+              id="stats-credit-quick-row"
+              type="button"
+              onClick={() => setActiveView('CREDIT')}
+              style={{
+                width: '100%',
+                marginTop: 7,
+                paddingTop: 7,
+                borderTop: '1px dashed var(--hairline)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12,
+                textAlign: 'left',
+              }}
+            >
+              <span>
+                💳 Chi thẻ tín dụng:{' '}
+                <strong className="num" style={{ color: 'var(--brand-orange)' }}>
+                  {formatVnd(stats.creditCardStats.totalSpentVnd)}
+                </strong>{' '}
+                <span style={{ color: 'var(--ink-secondary)' }} className="num">
+                  ({stats.creditCardStats.txCount} GD
+                  {stats.creditCardStats.shareOfMonthlyExpensePercent > 0
+                    ? ` • ${stats.creditCardStats.shareOfMonthlyExpensePercent}%`
+                    : ''}
+                  )
+                </span>
+              </span>
+              <span style={{ color: 'var(--brand-orange)', fontWeight: 700, fontSize: 11.5 }}>
+                Xem ›
+              </span>
+            </button>
+          )}
       </section>
 
-      {/* Clean 2-Mode View Switcher: Full-Month Daily Calendar vs Category Charts */}
+      {/* Clean 3-Mode View Switcher: Daily Calendar | Category Charts | Credit Card Stats */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 6,
+          gridTemplateColumns: 'repeat(3, 1fr)',
+          gap: 5,
           background: 'var(--bg-surface)',
           padding: 4,
           borderRadius: 12,
@@ -366,19 +406,31 @@ export const StatsPage: React.FC<StatsPageProps> = ({
           id="stats-tab-calendar"
           type="button"
           className={activeView === 'CALENDAR' ? 'primary-btn' : 'secondary-btn'}
-          style={{ height: 36, borderRadius: 9, fontSize: 13 }}
+          style={{ height: 36, borderRadius: 9, fontSize: 12.5, padding: '0 6px' }}
           onClick={() => setActiveView('CALENDAR')}
         >
-          📅 Lịch thu chi ngày
+          📅 Lịch ngày
         </button>
         <button
           id="stats-tab-charts"
           type="button"
           className={activeView === 'CHARTS' ? 'primary-btn' : 'secondary-btn'}
-          style={{ height: 36, borderRadius: 9, fontSize: 13 }}
+          style={{ height: 36, borderRadius: 9, fontSize: 12.5, padding: '0 6px' }}
           onClick={() => setActiveView('CHARTS')}
         >
-          🍩 Biểu đồ danh mục
+          🍩 Danh mục
+        </button>
+        <button
+          id="stats-tab-credit"
+          type="button"
+          className={activeView === 'CREDIT' ? 'primary-btn' : 'secondary-btn'}
+          style={{ height: 36, borderRadius: 9, fontSize: 12.5, padding: '0 6px' }}
+          onClick={() => setActiveView('CREDIT')}
+        >
+          💳 Thẻ TD
+          {(stats?.creditCardStats?.txCount ?? 0) > 0
+            ? ` (${stats!.creditCardStats.txCount})`
+            : ''}
         </button>
       </div>
 
@@ -595,7 +647,7 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             )}
           </section>
         </>
-      ) : stats ? (
+      ) : stats && activeView === 'CHARTS' ? (
         <>
           {/* Donut Chart + Category Breakdown */}
           <section className="surface-card" style={{ marginBottom: 0 }}>
@@ -815,6 +867,357 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             </section>
           )}
         </>
+      ) : stats && activeView === 'CREDIT' ? (
+        (() => {
+          const cc = stats.creditCardStats;
+          const filteredCardTxs =
+            selectedCardId === 'ALL'
+              ? cc.transactions
+              : cc.transactions.filter((t) => t.account_id === selectedCardId);
+          const maxCcTrend = Math.max(1, ...cc.monthlyTrend.map((m) => m.spentVnd));
+
+          return (
+            <>
+              {/* 1. Credit Card Monthly KPI Strip */}
+              <section className="surface-card" style={{ padding: '12px 10px', marginBottom: 0 }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: 6,
+                    textAlign: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Đã quẹt tháng</div>
+                    <div
+                      className="num"
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: 'var(--brand-orange)',
+                        marginTop: 2,
+                      }}
+                    >
+                      {formatVnd(cc.totalSpentVnd)}
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      borderLeft: '1px solid var(--hairline)',
+                      borderRight: '1px solid var(--hairline)',
+                    }}
+                  >
+                    <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Số GD thẻ</div>
+                    <div
+                      className="num"
+                      style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--ink-primary)', marginTop: 2 }}
+                    >
+                      {cc.txCount} GD
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Dư nợ hiện tại</div>
+                    <div
+                      className="num"
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: cc.totalCurrentDebtVnd > 0 ? 'var(--coral-700)' : 'var(--brand-teal)',
+                        marginTop: 2,
+                      }}
+                    >
+                      {formatVnd(cc.totalCurrentDebtVnd)}
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    marginTop: 9,
+                    paddingTop: 8,
+                    borderTop: '1px solid var(--hairline)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: 11.5,
+                    color: 'var(--ink-secondary)',
+                  }}
+                  className="num"
+                >
+                  <span>
+                    Chiếm <strong style={{ color: 'var(--ink-primary)' }}>{cc.shareOfMonthlyExpensePercent}%</strong> tổng chi tháng
+                  </span>
+                  <span>
+                    Đã trả sao kê: <strong style={{ color: 'var(--brand-teal)' }}>{formatVnd(cc.totalPaidVnd)}</strong>
+                  </span>
+                </div>
+              </section>
+
+              {/* 2. Per-Card Breakdown & Card Filter */}
+              <section className="surface-card" style={{ marginBottom: 0 }}>
+                <div className="section-heading" style={{ marginBottom: 8 }}>
+                  <span>💳 Chi tiết từng Thẻ tín dụng ({cc.cards.length})</span>
+                  {selectedCardId !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCardId('ALL')}
+                      style={{ fontSize: 11.5, color: 'var(--brand-orange)', fontWeight: 700 }}
+                    >
+                      Xem tất cả thẻ
+                    </button>
+                  )}
+                </div>
+
+                {cc.cards.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', padding: '6px 0' }}>
+                    Chưa có thẻ tín dụng nào trong sổ này. Bạn có thể thêm thẻ ở tab <strong>Sổ Nợ</strong>!
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {cc.cards.map((card) => {
+                      const picked = selectedCardId === card.accountId;
+                      return (
+                        <button
+                          key={card.accountId}
+                          type="button"
+                          onClick={() =>
+                            setSelectedCardId(picked ? 'ALL' : card.accountId)
+                          }
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: picked ? 'var(--brand-orange-soft)' : 'var(--bg-subtle)',
+                            border: picked
+                              ? '1.5px solid var(--brand-orange)'
+                              : '1px solid var(--hairline)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 5,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontWeight: 700, fontSize: 13 }}>
+                              💳 {card.name} {card.accountHint ? `*${card.accountHint}` : ''}
+                            </span>
+                            <strong className="num" style={{ fontSize: 13, color: 'var(--brand-orange)' }}>
+                              -{formatVnd(card.spentMonthVnd)}
+                            </strong>
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontSize: 11.5,
+                              color: 'var(--ink-secondary)',
+                            }}
+                            className="num"
+                          >
+                            <span>{card.txCount} giao dịch tháng này</span>
+                            <span>
+                              Nợ: {formatVnd(card.currentDebtVnd)} / {formatVnd(card.creditLimitVnd)} ({card.utilizationPercent}%)
+                            </span>
+                          </div>
+                          <div className="progress-track" style={{ height: 5 }}>
+                            <div
+                              className="progress-fill"
+                              style={{
+                                width: `${Math.min(100, card.utilizationPercent)}%`,
+                                background:
+                                  card.utilizationPercent >= 80
+                                    ? 'var(--coral-700)'
+                                    : 'var(--brand-orange)',
+                              }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* 3. Credit Card Spending by Category */}
+              {cc.byCategory.length > 0 && (
+                <section className="surface-card" style={{ marginBottom: 0 }}>
+                  <div className="section-heading" style={{ marginBottom: 6 }}>
+                    <span>🍩 Quẹt thẻ chi vào mục nào?</span>
+                  </div>
+                  <DonutChart
+                    items={cc.byCategory}
+                    totalVnd={cc.totalSpentVnd}
+                    label="Chi bằng thẻ"
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    {cc.byCategory.map((cat) => (
+                      <div key={cat.categoryId}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            fontSize: 12.5,
+                            marginBottom: 4,
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                            <span>{resolveCategoryEmoji(cat.icon, cat.slug)}</span>
+                            <span>{cat.name}</span>
+                            <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500 }}>
+                              ({cat.count} GD • {cat.percent}%)
+                            </span>
+                          </span>
+                          <strong className="num">{formatVnd(cat.amountVnd)}</strong>
+                        </div>
+                        <div className="progress-track" style={{ height: 5 }}>
+                          <div
+                            className="progress-fill"
+                            style={{
+                              width: `${Math.min(100, cat.percent)}%`,
+                              background: cat.color || 'var(--brand-orange)',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* 4. 6-Month Credit Card Spend Trend */}
+              <section className="surface-card" style={{ marginBottom: 0 }}>
+                <div className="section-heading" style={{ marginBottom: 10 }}>
+                  <span>📈 Xu hướng chi thẻ 6 tháng</span>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${cc.monthlyTrend.length}, 1fr)`,
+                    gap: 6,
+                    alignItems: 'end',
+                    height: 112,
+                    paddingTop: 6,
+                  }}
+                >
+                  {cc.monthlyTrend.map((m) => {
+                    const barH = Math.max(3, Math.round((m.spentVnd / maxCcTrend) * 74));
+                    const isActive = m.monthKey === stats.monthKey;
+                    return (
+                      <button
+                        key={m.monthKey}
+                        type="button"
+                        onClick={() => setMonthKey(m.monthKey)}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '4px 2px',
+                          borderRadius: 8,
+                          background: isActive ? 'var(--brand-orange-soft)' : 'transparent',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-end', height: 78 }}>
+                          <div
+                            style={{
+                              width: 16,
+                              height: m.spentVnd > 0 ? barH : 2,
+                              borderRadius: '4px 4px 0 0',
+                              background: isActive ? 'var(--brand-orange)' : '#F59E0B',
+                            }}
+                            title={`Chi thẻ: ${formatVnd(m.spentVnd)}`}
+                          />
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: isActive ? 800 : 600,
+                            color: isActive ? 'var(--brand-orange)' : 'var(--ink-secondary)',
+                          }}
+                        >
+                          {m.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 5. All Credit Card Transactions in This Month (Tap to Edit!) */}
+              <section className="surface-card" style={{ marginBottom: 0 }}>
+                <div className="section-heading" style={{ marginBottom: 8 }}>
+                  <span>
+                    🧾 Giao dịch Thẻ tín dụng {monthTitle} ({filteredCardTxs.length} GD)
+                  </span>
+                </div>
+
+                {filteredCardTxs.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: 'center',
+                      padding: '20px 10px',
+                      fontSize: 12.5,
+                      color: 'var(--ink-secondary)',
+                    }}
+                  >
+                    Chưa có giao dịch quẹt thẻ nào trong {monthTitle}.
+                  </div>
+                ) : (
+                  <div className="tx-list">
+                    {filteredCardTxs.map((tx) => {
+                      const emoji =
+                        tx.type === 'TRANSFER'
+                          ? '🏦'
+                          : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
+                      return (
+                        <div
+                          key={tx.id}
+                          className="tx-item"
+                          role="button"
+                          tabIndex={0}
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => setEditingTx(tx)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                          }}
+                        >
+                          <div className="tx-avatar">{emoji}</div>
+                          <div className="tx-main">
+                            <div className="tx-title">
+                              {tx.note || tx.counterparty || 'Giao dịch thẻ'}
+                            </div>
+                            <div className="tx-sub">
+                              <span>💳 {tx.account_name}</span>
+                              <span>•</span>
+                              <span>
+                                {tx.type === 'TRANSFER'
+                                  ? 'Trả sao kê thẻ'
+                                  : tx.category_name ?? 'Khác'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="tx-amount-col">
+                            <div className={`tx-amount ${tx.type.toLowerCase()}`}>
+                              {tx.type === 'EXPENSE'
+                                ? `-${formatVnd(tx.net_amount_vnd)}`
+                                : tx.type === 'INCOME'
+                                  ? `+${formatVnd(tx.net_amount_vnd)}`
+                                  : formatVnd(tx.amount_vnd)}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                              {formatShortDateTime(tx.occurred_at)} · ✎
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </>
+          );
+        })()
       ) : null}
 
       {/* Edit / Delete Transaction Sheet directly from StatsPage */}

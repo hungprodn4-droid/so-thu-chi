@@ -211,6 +211,33 @@ export interface MonthlyTrendPoint {
   expenseVnd: number;
 }
 
+export interface CreditCardAccountStat {
+  accountId: string;
+  name: string;
+  accountHint: string | null;
+  spentMonthVnd: number;
+  refundMonthVnd: number;
+  paidMonthVnd: number;
+  txCount: number;
+  currentDebtVnd: number;
+  creditLimitVnd: number;
+  utilizationPercent: number;
+}
+
+export interface CreditCardMonthlyStats {
+  totalSpentVnd: number;
+  totalRefundVnd: number;
+  totalPaidVnd: number;
+  txCount: number;
+  shareOfMonthlyExpensePercent: number;
+  totalCurrentDebtVnd: number;
+  totalCreditLimitVnd: number;
+  cards: CreditCardAccountStat[];
+  byCategory: CategoryStatItem[];
+  monthlyTrend: Array<{ monthKey: string; label: string; spentVnd: number }>;
+  transactions: TransactionItem[];
+}
+
 export interface MonthlyStatsResponse {
   workspaceId: string;
   workspaceName: string;
@@ -232,4 +259,5 @@ export interface MonthlyStatsResponse {
   monthlyTrend: MonthlyTrendPoint[];
   transactions: TransactionItem[];
   topExpenses: TransactionItem[];
+  creditCardStats: CreditCardMonthlyStats;
 }

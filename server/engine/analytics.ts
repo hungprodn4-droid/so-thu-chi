@@ -114,6 +114,33 @@ export interface MonthlyTrendPoint {
   expenseVnd: number;
 }
 
+export interface CreditCardAccountStat {
+  accountId: string;
+  name: string;
+  accountHint: string | null;
+  spentMonthVnd: number;
+  refundMonthVnd: number;
+  paidMonthVnd: number;
+  txCount: number;
+  currentDebtVnd: number;
+  creditLimitVnd: number;
+  utilizationPercent: number;
+}
+
+export interface CreditCardMonthlyStats {
+  totalSpentVnd: number;
+  totalRefundVnd: number;
+  totalPaidVnd: number;
+  txCount: number;
+  shareOfMonthlyExpensePercent: number;
+  totalCurrentDebtVnd: number;
+  totalCreditLimitVnd: number;
+  cards: CreditCardAccountStat[];
+  byCategory: CategoryStatItem[];
+  monthlyTrend: Array<{ monthKey: string; label: string; spentVnd: number }>;
+  transactions: Array<Record<string, unknown>>;
+}
+
 export interface MonthlyStatsResponse {
   workspaceId: string;
   workspaceName: string;
@@ -135,6 +162,7 @@ export interface MonthlyStatsResponse {
   monthlyTrend: MonthlyTrendPoint[];
   transactions: Array<Record<string, unknown>>;
   topExpenses: Array<Record<string, unknown>>;
+  creditCardStats: CreditCardMonthlyStats;
 }
 
 function shiftMonthKey(monthKey: string, deltaMonths: number): string {
@@ -330,6 +358,118 @@ export function computeMonthlyStatsAndCalendar(
     .sort((a, b) => Number(b.net_amount_vnd ?? 0) - Number(a.net_amount_vnd ?? 0))
     .slice(0, 5);
 
+  // =========================================================================
+  // CREDIT CARD DEDICATED STATISTICS (per-card spend, debt/limit, category donut, 6-month trend)
+  // =========================================================================
+  const creditAccounts = db
+    .prepare(
+      `SELECT id, name, account_number_hint, balance_vnd, credit_limit_vnd
+       FROM accounts
+       WHERE user_id = ? AND workspace_id = ? AND kind = 'CREDIT'
+       ORDER BY created_at ASC`
+    )
+    .all(params.userId, ws.id) as Array<{
+    id: string;
+    name: string;
+    account_number_hint: string | null;
+    balance_vnd: number;
+    credit_limit_vnd: number;
+  }>;
+
+  const cardStatMap = new Map<string, CreditCardAccountStat>();
+  for (const cc of creditAccounts) {
+    const currentDebt = Math.max(0, -cc.balance_vnd);
+    const limit = cc.credit_limit_vnd || 0;
+    cardStatMap.set(cc.id, {
+      accountId: cc.id,
+      name: cc.name,
+      accountHint: cc.account_number_hint,
+      spentMonthVnd: 0,
+      refundMonthVnd: 0,
+      paidMonthVnd: 0,
+      txCount: 0,
+      currentDebtVnd: currentDebt,
+      creditLimitVnd: limit,
+      utilizationPercent: limit > 0 ? Math.min(100, Math.round((currentDebt / limit) * 100)) : 0,
+    });
+  }
+
+  const ccTrendMap = new Map<string, { monthKey: string; label: string; spentVnd: number }>();
+  for (const mk of trendKeys) {
+    const mNum = Number.parseInt(mk.slice(5, 7), 10);
+    ccTrendMap.set(mk, { monthKey: mk, label: `T${mNum}`, spentVnd: 0 });
+  }
+  for (const r of enrichedAll) {
+    if (String(r.account_kind) !== 'CREDIT') continue;
+    if (String(r.type) !== 'EXPENSE') continue;
+    const mk = String(r.vn_date).slice(0, 7);
+    const b = ccTrendMap.get(mk);
+    if (b) b.spentVnd += Number(r.net_amount_vnd ?? 0);
+  }
+
+  const ccCatMap = new Map<string, CategoryStatItem>();
+  const ccMonthTxs = monthTxs.filter((r) => String(r.account_kind) === 'CREDIT');
+  let ccTotalSpentVnd = 0;
+  let ccTotalRefundVnd = 0;
+  let ccTotalPaidVnd = 0;
+  let ccTxCount = 0;
+
+  for (const r of ccMonthTxs) {
+    const type = String(r.type);
+    const accId = String(r.account_id);
+    const netAmt = Number(r.net_amount_vnd ?? 0);
+    const grossAmt = Number(r.amount_vnd ?? 0);
+    const cardEntry = cardStatMap.get(accId);
+
+    if (type === 'EXPENSE') {
+      ccTotalSpentVnd += netAmt;
+      ccTxCount += 1;
+      if (cardEntry) {
+        cardEntry.spentMonthVnd += netAmt;
+        cardEntry.txCount += 1;
+      }
+      const catId = String(r.category_id ?? 'uncategorized_expense');
+      const existing = ccCatMap.get(catId) ?? {
+        categoryId: catId,
+        slug: String(r.category_slug ?? 'other_expense'),
+        name: String(r.category_name ?? 'Chi tiêu khác'),
+        icon: typeof r.category_icon === 'string' ? r.category_icon : undefined,
+        color: String(r.category_color ?? '#EE4D2D'),
+        amountVnd: 0,
+        percent: 0,
+        count: 0,
+      };
+      existing.amountVnd += netAmt;
+      existing.count += 1;
+      ccCatMap.set(catId, existing);
+    } else if (type === 'INCOME') {
+      ccTotalRefundVnd += netAmt;
+      if (cardEntry) cardEntry.refundMonthVnd += netAmt;
+    } else if (type === 'TRANSFER') {
+      ccTotalPaidVnd += grossAmt;
+      if (cardEntry) cardEntry.paidMonthVnd += grossAmt;
+    }
+  }
+
+  const cardsList = Array.from(cardStatMap.values());
+  const totalCurrentDebtVnd = cardsList.reduce((acc, c) => acc + c.currentDebtVnd, 0);
+  const totalCreditLimitVnd = cardsList.reduce((acc, c) => acc + c.creditLimitVnd, 0);
+
+  const creditCardStats: CreditCardMonthlyStats = {
+    totalSpentVnd: ccTotalSpentVnd,
+    totalRefundVnd: ccTotalRefundVnd,
+    totalPaidVnd: ccTotalPaidVnd,
+    txCount: ccTxCount,
+    shareOfMonthlyExpensePercent:
+      totalExpenseVnd > 0 ? Math.round((ccTotalSpentVnd / totalExpenseVnd) * 1000) / 10 : 0,
+    totalCurrentDebtVnd,
+    totalCreditLimitVnd,
+    cards: cardsList,
+    byCategory: finalizeCats(ccCatMap, ccTotalSpentVnd),
+    monthlyTrend: trendKeys.map((k) => ccTrendMap.get(k)!),
+    transactions: ccMonthTxs,
+  };
+
   return {
     workspaceId: ws.id,
     workspaceName: ws.name,
@@ -351,5 +491,6 @@ export function computeMonthlyStatsAndCalendar(
     monthlyTrend: trendKeys.map((k) => trendMap.get(k)!),
     transactions: monthTxs,
     topExpenses,
+    creditCardStats,
   };
 }

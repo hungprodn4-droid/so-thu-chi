@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { MoneyInput } from '../components/MoneyInput.tsx';
 import { apiFetch, formatVnd } from '../lib/api.ts';
 import type { Account, DebtItem, SafeToSpendSummary } from '../types.ts';
@@ -20,15 +21,31 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<'CARD_INST' | 'BORROW' | 'LEND'>('CARD_INST');
 
-  // Add debt modal state
-  const [showAdd, setShowAdd] = useState(false);
+  // Add / Edit Debt or Installment modal state (1 unified flexible sheet!)
+  const [debtSheetOpen, setDebtSheetOpen] = useState(false);
+  const [editingDebt, setEditingDebt] = useState<DebtItem | null>(null);
   const [kind, setKind] = useState<'INSTALLMENT' | 'BORROW' | 'LEND'>('INSTALLMENT');
   const [title, setTitle] = useState('');
   const [totalStr, setTotalStr] = useState('');
+  const [remainingStr, setRemainingStr] = useState('');
   const [monthsStr, setMonthsStr] = useState('12');
   const [paidMonthsStr, setPaidMonthsStr] = useState('0');
+  const [dueDayStr, setDueDayStr] = useState('25');
   const [dueDate, setDueDate] = useState('');
+  const [debtStatus, setDebtStatus] = useState<'OPEN' | 'SETTLED'>('OPEN');
   const [note, setNote] = useState('');
+  const [savingDebt, setSavingDebt] = useState(false);
+
+  // Add / Edit Credit Card modal state (1 unified flexible sheet!)
+  const [cardSheetOpen, setCardSheetOpen] = useState(false);
+  const [editingCard, setEditingCard] = useState<Account | null>(null);
+  const [cardName, setCardName] = useState('');
+  const [cardOwedStr, setCardOwedStr] = useState('');
+  const [cardLimitStr, setCardLimitStr] = useState('30000000');
+  const [cardHint, setCardHint] = useState('');
+  const [cardStatementDay, setCardStatementDay] = useState('20');
+  const [cardDueDay, setCardDueDay] = useState('5');
+  const [savingCard, setSavingCard] = useState(false);
 
   // Pay debt / credit card modal state
   const [payingDebt, setPayingDebt] = useState<DebtItem | null>(null);
@@ -45,7 +62,59 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
   const borrows = wsDebts.filter((d) => d.kind === 'BORROW');
   const lends = wsDebts.filter((d) => d.kind === 'LEND');
 
-  const handleAddDebt = async (e: React.FormEvent) => {
+  const openAddDebt = (defaultKind: 'INSTALLMENT' | 'BORROW' | 'LEND') => {
+    setEditingDebt(null);
+    setKind(defaultKind);
+    setTitle('');
+    setTotalStr('');
+    setRemainingStr('');
+    setMonthsStr('12');
+    setPaidMonthsStr('0');
+    setDueDayStr('25');
+    setDueDate('');
+    setDebtStatus('OPEN');
+    setNote('');
+    setDebtSheetOpen(true);
+  };
+
+  const openEditDebt = (d: DebtItem) => {
+    setEditingDebt(d);
+    setKind(d.kind);
+    setTitle(d.person_or_title);
+    setTotalStr(String(d.total_amount_vnd));
+    setRemainingStr(String(d.remaining_amount_vnd));
+    setMonthsStr(String(d.total_months || 12));
+    setPaidMonthsStr(String(d.paid_months || 0));
+    setDueDayStr(String(d.due_day_of_month ?? 25));
+    setDueDate(d.due_date ?? '');
+    setDebtStatus(d.status);
+    setNote(d.note ?? '');
+    setDebtSheetOpen(true);
+  };
+
+  const openAddCard = () => {
+    setEditingCard(null);
+    setCardName('');
+    setCardOwedStr('0');
+    setCardLimitStr('30000000');
+    setCardHint('');
+    setCardStatementDay('20');
+    setCardDueDay('5');
+    setCardSheetOpen(true);
+  };
+
+  const openEditCard = (cc: Account) => {
+    setEditingCard(cc);
+    setCardName(cc.name);
+    setCardOwedStr(String(Math.max(0, -cc.balance_vnd)));
+    setCardLimitStr(String(cc.credit_limit_vnd || 30000000));
+    setCardHint(cc.account_number_hint ?? '');
+    setCardStatementDay(String(cc.statement_day ?? 20));
+    setCardDueDay(String(cc.due_day ?? 5));
+    setCardSheetOpen(true);
+  };
+
+  const handleSaveDebt = async (e: React.FormEvent) => {
     e.preventDefault();
     const total = Number.parseInt(totalStr.replace(/[^\d]/g, ''), 10);
     if (!title.trim() || !total || total <= 0) {
@@ -53,33 +122,164 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
       return;
     }
 
+    const totalMonthsVal = kind === 'INSTALLMENT' ? Math.max(1, Number.parseInt(monthsStr, 10) || 12) : 0;
+    const paidMonthsVal =
+      kind === 'INSTALLMENT'
+        ? Math.min(totalMonthsVal, Math.max(0, Number.parseInt(paidMonthsStr, 10) || 0))
+        : 0;
+    const dueDayVal =
+      kind === 'INSTALLMENT'
+        ? Math.min(31, Math.max(1, Number.parseInt(dueDayStr, 10) || 25))
+        : null;
+
+    setSavingDebt(true);
     try {
-      await apiFetch('/api/finance/debts', {
-        method: 'POST',
-        body: JSON.stringify({
-          workspaceId: summary.workspaceId,
-          kind,
-          personOrTitle: title.trim(),
-          totalAmountVnd: total,
-          totalMonths: kind === 'INSTALLMENT' ? Number.parseInt(monthsStr, 10) || 12 : 0,
-          paidMonths: kind === 'INSTALLMENT' ? Number.parseInt(paidMonthsStr, 10) || 0 : 0,
-          dueDayOfMonth: kind === 'INSTALLMENT' ? 25 : null,
-          dueDate: dueDate || null,
-          note: note.trim() || null,
-        }),
-      });
-      setShowAdd(false);
-      setTitle('');
-      setTotalStr('');
-      setNote('');
-      await onRefresh();
-      onNotify(
-        kind === 'INSTALLMENT'
-          ? `Đã thêm trả góp "${title.trim()}" vào Sổ Nợ & Thẻ!`
-          : `Đã lưu khoản nợ "${title.trim()}" vào Sổ Nợ.`
-      );
+      if (editingDebt) {
+        const remParsed =
+          remainingStr.trim() !== ''
+            ? Number.parseInt(remainingStr.replace(/[^\d]/g, ''), 10)
+            : undefined;
+        await apiFetch(`/api/finance/debts/${editingDebt.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            kind,
+            personOrTitle: title.trim(),
+            totalAmountVnd: total,
+            remainingAmountVnd: Number.isFinite(remParsed) ? remParsed : undefined,
+            totalMonths: totalMonthsVal,
+            paidMonths: paidMonthsVal,
+            dueDayOfMonth: dueDayVal,
+            dueDate: dueDate || null,
+            status: debtStatus,
+            note: note.trim() || null,
+          }),
+        });
+        setDebtSheetOpen(false);
+        setEditingDebt(null);
+        await onRefresh();
+        onNotify(`Đã cập nhật "${title.trim()}"!`);
+      } else {
+        await apiFetch('/api/finance/debts', {
+          method: 'POST',
+          body: JSON.stringify({
+            workspaceId: summary.workspaceId,
+            kind,
+            personOrTitle: title.trim(),
+            totalAmountVnd: total,
+            totalMonths: totalMonthsVal,
+            paidMonths: paidMonthsVal,
+            dueDayOfMonth: dueDayVal,
+            dueDate: dueDate || null,
+            note: note.trim() || null,
+          }),
+        });
+        setDebtSheetOpen(false);
+        await onRefresh();
+        onNotify(
+          kind === 'INSTALLMENT'
+            ? `Đã thêm trả góp "${title.trim()}" vào Sổ Nợ & Thẻ!`
+            : `Đã lưu khoản nợ "${title.trim()}" vào Sổ Nợ.`
+        );
+      }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Lỗi thêm khoản nợ.');
+      onNotify(err instanceof Error ? err.message : 'Lỗi lưu khoản nợ.');
+    } finally {
+      setSavingDebt(false);
+    }
+  };
+
+  const handleDeleteDebt = async (d: DebtItem) => {
+    if (!window.confirm(`Xóa khoản "${d.person_or_title}" khỏi Sổ Nợ?`)) return;
+    setSavingDebt(true);
+    try {
+      await apiFetch(`/api/finance/debts/${d.id}`, { method: 'DELETE' });
+      setDebtSheetOpen(false);
+      setEditingDebt(null);
+      await onRefresh();
+      onNotify(`Đã xóa "${d.person_or_title}".`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể xóa khoản này.');
+    } finally {
+      setSavingDebt(false);
+    }
+  };
+
+  const handleSaveCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = cardName.trim();
+    if (!cleanName) {
+      onNotify('Vui lòng nhập tên thẻ tín dụng.');
+      return;
+    }
+    const owedVal = Math.max(0, Number.parseInt(cardOwedStr.replace(/[^\d]/g, ''), 10) || 0);
+    const limitVal = Math.max(0, Number.parseInt(cardLimitStr.replace(/[^\d]/g, ''), 10) || 30000000);
+    const stmtDay = Math.min(31, Math.max(1, Number.parseInt(cardStatementDay, 10) || 20));
+    const dueD = Math.min(31, Math.max(1, Number.parseInt(cardDueDay, 10) || 5));
+    const cleanHint = cardHint.replace(/[^\d]/g, '').slice(-4) || null;
+
+    setSavingCard(true);
+    try {
+      if (editingCard) {
+        await apiFetch(`/api/finance/accounts/${editingCard.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: cleanName,
+            balanceVnd: -owedVal,
+            creditLimitVnd: limitVal,
+            accountNumberHint: cleanHint,
+            statementDay: stmtDay,
+            dueDay: dueD,
+          }),
+        });
+        setCardSheetOpen(false);
+        setEditingCard(null);
+        await onRefresh();
+        onNotify(`Đã cập nhật thẻ "${cleanName}"!`);
+      } else {
+        await apiFetch('/api/finance/accounts', {
+          method: 'POST',
+          body: JSON.stringify({
+            workspaceId: summary.workspaceId,
+            name: cleanName,
+            kind: 'CREDIT',
+            institutionId: 'credit_card',
+            balanceVnd: -owedVal,
+            creditLimitVnd: limitVal,
+            accountNumberHint: cleanHint ?? undefined,
+            statementDay: stmtDay,
+            dueDay: dueD,
+          }),
+        });
+        setCardSheetOpen(false);
+        await onRefresh();
+        onNotify(`Đã thêm thẻ tín dụng "${cleanName}"!`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Lỗi lưu thông tin thẻ tín dụng.');
+    } finally {
+      setSavingCard(false);
+    }
+  };
+
+  const handleDeleteCard = async (cc: Account) => {
+    if (
+      !window.confirm(
+        `Xóa thẻ "${cc.name}"? (Toàn bộ giao dịch thuộc thẻ này cũng sẽ bị xóa theo ví.)`
+      )
+    ) {
+      return;
+    }
+    setSavingCard(true);
+    try {
+      await apiFetch(`/api/finance/accounts/${cc.id}`, { method: 'DELETE' });
+      setCardSheetOpen(false);
+      setEditingCard(null);
+      await onRefresh();
+      onNotify(`Đã xóa thẻ "${cc.name}".`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể xóa thẻ này.');
+    } finally {
+      setSavingCard(false);
     }
   };
 
@@ -128,22 +328,6 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
     }
   };
 
-  const handleSimulateCreditSwipe = async () => {
-    try {
-      await apiFetch('/api/finance/quick-add', {
-        method: 'POST',
-        body: JSON.stringify({
-          text: 'The tin dung Visa *8899 chi tieu 350,000 VND tai SHOPEE VN',
-          workspaceId: summary.workspaceId,
-        }),
-      });
-      await onRefresh();
-      onNotify('Đã bắt SMS quẹt thẻ tín dụng -350.000đ → Dư nợ thẻ vừa tăng thêm 350k!');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Lỗi giả lập quẹt thẻ.');
-    }
-  };
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {/* Dual Summary Banner */}
@@ -163,19 +347,18 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
       </section>
 
       {/* Action Row */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>Quản lý Nợ &amp; Thẻ tín dụng</span>
         <button
           id="open-add-debt-btn"
           type="button"
           className="primary-btn"
           style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
-          onClick={() => {
-            setKind(subTab === 'LEND' ? 'LEND' : subTab === 'BORROW' ? 'BORROW' : 'INSTALLMENT');
-            setShowAdd(true);
-          }}
+          onClick={() =>
+            openAddDebt(subTab === 'LEND' ? 'LEND' : subTab === 'BORROW' ? 'BORROW' : 'INSTALLMENT')
+          }
         >
-          + Ghi nợ / Trả góp
+          <Plus size={14} /> Ghi nợ / Trả góp
         </button>
       </div>
 
@@ -214,88 +397,120 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
             <div className="section-heading">
               <span>💳 Thẻ tín dụng (Quẹt thẻ tự cộng nợ)</span>
               <button
+                id="open-add-card-btn"
                 type="button"
-                onClick={handleSimulateCreditSwipe}
+                onClick={openAddCard}
                 style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand-orange)' }}
               >
-                + Thử quẹt 350k
+                + Thêm thẻ
               </button>
             </div>
 
             {creditCards.length === 0 ? (
-              <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>Chưa có thẻ tín dụng nào.</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-secondary)', padding: '6px 0' }}>
+                Chưa có thẻ tín dụng nào. Bấm <strong>+ Thêm thẻ</strong> để theo dõi dư nợ &amp; hạn mức!
+              </div>
             ) : (
-              creditCards.map((cc) => {
-                const owed = Math.max(0, -cc.balance_vnd);
-                const limit = cc.credit_limit_vnd || 30000000;
-                const pct = Math.min(100, Math.round((owed / limit) * 100));
-                return (
-                  <div
-                    key={cc.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      background: 'var(--bg-subtle)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 14 }}>
-                          💳 {cc.name} {cc.account_number_hint ? `*${cc.account_number_hint}` : ''}
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                          Sao kê ngày {cc.statement_day ?? 20} • Hạn trả ngày {cc.due_day ?? 5}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Dư nợ hiện tại</div>
-                        <div
-                          className="num"
-                          style={{
-                            fontWeight: 800,
-                            fontSize: 15,
-                            color: owed > 0 ? 'var(--brand-orange)' : 'var(--brand-teal)',
-                          }}
-                        >
-                          {formatVnd(owed)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="progress-track">
+              <div className="form-stack">
+                {creditCards.map((cc) => {
+                  const owed = Math.max(0, -cc.balance_vnd);
+                  const limit = cc.credit_limit_vnd || 30000000;
+                  const pct = Math.min(100, Math.round((owed / limit) * 100));
+                  return (
+                    <div
+                      key={cc.id}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        background: 'var(--bg-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
                       <div
-                        className="progress-fill"
-                        style={{ width: `${pct}%`, background: 'var(--brand-orange)' }}
-                      />
-                    </div>
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          cursor: 'pointer',
+                        }}
+                        onClick={() => openEditCard(cc)}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 14 }}>
+                            💳 {cc.name} {cc.account_number_hint ? `*${cc.account_number_hint}` : ''}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                            Sao kê ngày {cc.statement_day ?? 20} • Hạn trả ngày {cc.due_day ?? 5}
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Dư nợ hiện tại</div>
+                          <div
+                            className="num"
+                            style={{
+                              fontWeight: 800,
+                              fontSize: 15,
+                              color: owed > 0 ? 'var(--brand-orange)' : 'var(--brand-teal)',
+                            }}
+                          >
+                            {formatVnd(owed)}
+                          </div>
+                        </div>
+                      </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                      <span style={{ color: 'var(--ink-secondary)' }}>
-                        Đã dùng {pct}% / Hạn mức {formatVnd(limit)}
-                      </span>
-                      {owed > 0 ? (
-                        <button
-                          type="button"
-                          className="primary-btn"
-                          style={{ height: 32, padding: '0 12px', fontSize: 12, background: 'var(--brand-teal)' }}
-                          onClick={() => {
-                            setPayingCard(cc);
-                            setPayAmountStr(String(owed));
-                            setPayAccId(liquidAccounts[0]?.id ?? '');
-                          }}
-                        >
-                          Trả sao kê thẻ
-                        </button>
-                      ) : (
-                        <span style={{ color: 'var(--brand-teal)', fontWeight: 700 }}>Đã trả sạch ✓</span>
-                      )}
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill"
+                          style={{ width: `${pct}%`, background: 'var(--brand-orange)' }}
+                        />
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: 12,
+                        }}
+                      >
+                        <span style={{ color: 'var(--ink-secondary)' }}>
+                          Đã dùng {pct}% / {formatVnd(limit)}
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="secondary-btn"
+                            style={{ height: 30, padding: '0 9px', fontSize: 12 }}
+                            onClick={() => openEditCard(cc)}
+                          >
+                            <Pencil size={12} /> Sửa
+                          </button>
+                          {owed > 0 ? (
+                            <button
+                              type="button"
+                              className="primary-btn"
+                              style={{ height: 30, padding: '0 10px', fontSize: 12, background: 'var(--brand-teal)' }}
+                              onClick={() => {
+                                setPayingCard(cc);
+                                setPayAmountStr(String(owed));
+                                setPayAccId(liquidAccounts[0]?.id ?? '');
+                              }}
+                            >
+                              Trả sao kê
+                            </button>
+                          ) : (
+                            <span style={{ color: 'var(--brand-teal)', fontWeight: 700 }}>Sạch nợ ✓</span>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </section>
 
@@ -328,13 +543,21 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                         gap: 6,
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <div
+                        style={{ display: 'flex', justifyContent: 'space-between', gap: 8, cursor: 'pointer' }}
+                        onClick={() => openEditDebt(d)}
+                      >
                         <div>
                           <div style={{ fontWeight: 700, fontSize: 13.5 }}>{d.person_or_title}</div>
                           <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                             Đóng <strong className="num">{formatVnd(d.monthly_installment_vnd)}/th</strong> •{' '}
                             {d.paid_months}/{d.total_months} kỳ
                           </div>
+                          {d.note && (
+                            <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', marginTop: 2 }}>
+                              {d.note}
+                            </div>
+                          )}
                         </div>
                         <div style={{ textAlign: 'right' }}>
                           <div style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>Còn nợ</div>
@@ -348,30 +571,48 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                         <div className="progress-fill" style={{ width: `${pct}%` }} />
                       </div>
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: 12,
+                        }}
+                      >
                         <span style={{ color: 'var(--ink-secondary)' }}>
                           {d.status === 'SETTLED'
                             ? 'Hoàn tất trả góp!'
                             : `Hẹn đóng ngày ${d.due_day_of_month ?? 25} hàng tháng`}
                         </span>
-                        {d.status === 'OPEN' ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <button
                             type="button"
-                            className="primary-btn"
-                            style={{ height: 30, padding: '0 11px', fontSize: 12 }}
-                            onClick={() => {
-                              setPayingDebt(d);
-                              setPayAmountStr(
-                                String(Math.min(d.remaining_amount_vnd, d.monthly_installment_vnd))
-                              );
-                              setPayAccId(liquidAccounts[0]?.id ?? '');
-                            }}
+                            className="secondary-btn"
+                            style={{ height: 30, padding: '0 9px', fontSize: 12 }}
+                            onClick={() => openEditDebt(d)}
                           >
-                            Đóng kỳ tháng này
+                            <Pencil size={12} /> Sửa
                           </button>
-                        ) : (
-                          <span style={{ color: 'var(--brand-teal)', fontWeight: 700 }}>Xong ✓</span>
-                        )}
+                          {d.status === 'OPEN' ? (
+                            <button
+                              type="button"
+                              className="primary-btn"
+                              style={{ height: 30, padding: '0 11px', fontSize: 12 }}
+                              onClick={() => {
+                                setPayingDebt(d);
+                                setPayAmountStr(
+                                  String(Math.min(d.remaining_amount_vnd, d.monthly_installment_vnd))
+                                );
+                                setPayAccId(liquidAccounts[0]?.id ?? '');
+                              }}
+                            >
+                              Đóng kỳ này
+                            </button>
+                          ) : (
+                            <span style={{ color: 'var(--brand-teal)', fontWeight: 700 }}>Xong ✓</span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -382,7 +623,7 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
         </>
       )}
 
-      {/* Tab 2: BORROW (Mình nợ người khác) */}
+      {/* Tab 2: BORROW (Nợ phải trả) */}
       {subTab === 'BORROW' && (
         <section className="surface-card">
           {borrows.length === 0 ? (
@@ -393,7 +634,10 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
             <div className="tx-list">
               {borrows.map((d) => (
                 <div key={d.id} className="tx-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <div
+                    style={{ display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}
+                    onClick={() => openEditDebt(d)}
+                  >
                     <div>
                       <div className="tx-title">📤 Nợ {d.person_or_title}</div>
                       <div className="tx-sub">
@@ -409,7 +653,15 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                      onClick={() => openEditDebt(d)}
+                    >
+                      <Pencil size={12} /> Sửa
+                    </button>
                     {d.status === 'OPEN' ? (
                       <button
                         type="button"
@@ -434,7 +686,7 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
         </section>
       )}
 
-      {/* Tab 3: LEND (Người khác nợ mình) */}
+      {/* Tab 3: LEND (Nợ phải thu) */}
       {subTab === 'LEND' && (
         <section className="surface-card">
           {lends.length === 0 ? (
@@ -445,7 +697,10 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
             <div className="tx-list">
               {lends.map((d) => (
                 <div key={d.id} className="tx-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <div
+                    style={{ display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}
+                    onClick={() => openEditDebt(d)}
+                  >
                     <div>
                       <div className="tx-title">📥 {d.person_or_title} nợ mình</div>
                       <div className="tx-sub">
@@ -461,7 +716,15 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      style={{ height: 32, padding: '0 10px', fontSize: 12 }}
+                      onClick={() => openEditDebt(d)}
+                    >
+                      <Pencil size={12} /> Sửa
+                    </button>
                     {d.status === 'OPEN' ? (
                       <button
                         type="button"
@@ -486,76 +749,282 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
         </section>
       )}
 
-      {/* Modal: Add Debt / Installment */}
-      {showAdd && (
-        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
+      {/* Modal: Add / Edit Credit Card */}
+      {cardSheetOpen && (
+        <div className="modal-backdrop" onClick={() => !savingCard && setCardSheetOpen(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <form className="form-stack" onSubmit={handleAddDebt}>
+            <form className="form-stack" onSubmit={handleSaveCard}>
               <div className="section-heading">
-                <span>+ Thêm khoản Nợ / Trả góp</span>
-                <button type="button" onClick={() => setShowAdd(false)}>✕</button>
+                <span>{editingCard ? '✏️ Sửa Thẻ tín dụng' : '+ Thêm Thẻ tín dụng'}</span>
+                <button type="button" onClick={() => setCardSheetOpen(false)}>✕</button>
               </div>
-              <select
-                className="select-input"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as typeof kind)}
-              >
-                <option value="INSTALLMENT">Khoản Trả góp (Tự giữ tiền mỗi tháng)</option>
-                <option value="BORROW">Nợ phải trả (Đi vay)</option>
-                <option value="LEND">Nợ phải thu (Cho vay)</option>
-              </select>
-              <input
-                className="text-input"
-                type="text"
-                placeholder={kind === 'INSTALLMENT' ? 'Tên món trả góp (VD: iPhone 16, Xe máy)' : 'Tên người vay / chủ nợ'}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-              />
-              <MoneyInput
-                placeholder="Tổng số tiền (VD: 15,000,000)"
-                value={totalStr}
-                onValueChange={setTotalStr}
-                style={{ fontSize: 16, fontWeight: 700 }}
-                required
-              />
-              {kind === 'INSTALLMENT' ? (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+
+              <div>
+                <label className="field-label">Tên thẻ tín dụng</label>
+                <input
+                  id="card-name-input"
+                  className="text-input"
+                  type="text"
+                  placeholder="VD: Thẻ tín dụng MB JCB, Visa VCB..."
+                  value={cardName}
+                  onChange={(e) => setCardName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label className="field-label">Dư nợ hiện tại (VND)</label>
+                  <MoneyInput
+                    id="card-owed-input"
+                    placeholder="VD: 1,500,000"
+                    value={cardOwedStr}
+                    onValueChange={setCardOwedStr}
+                    style={{ fontWeight: 700 }}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Hạn mức thẻ (VND)</label>
+                  <MoneyInput
+                    id="card-limit-input"
+                    placeholder="VD: 30,000,000"
+                    value={cardLimitStr}
+                    onValueChange={setCardLimitStr}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: 8 }}>
+                <div>
+                  <label className="field-label">4 số cuối thẻ</label>
+                  <input
+                    id="card-hint-input"
+                    className="text-input num"
+                    type="text"
+                    maxLength={8}
+                    placeholder="VD: 1815"
+                    value={cardHint}
+                    onChange={(e) => setCardHint(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Ngày sao kê</label>
                   <input
                     className="text-input num"
                     type="number"
                     min={1}
-                    max={60}
-                    placeholder="Tổng số kỳ (tháng)"
-                    value={monthsStr}
-                    onChange={(e) => setMonthsStr(e.target.value)}
+                    max={31}
+                    value={cardStatementDay}
+                    onChange={(e) => setCardStatementDay(e.target.value)}
                   />
+                </div>
+                <div>
+                  <label className="field-label">Ngày hạn trả</label>
                   <input
                     className="text-input num"
                     type="number"
-                    min={0}
-                    max={59}
-                    placeholder="Đã đóng mấy kỳ"
-                    value={paidMonthsStr}
-                    onChange={(e) => setPaidMonthsStr(e.target.value)}
+                    min={1}
+                    max={31}
+                    value={cardDueDay}
+                    onChange={(e) => setCardDueDay(e.target.value)}
                   />
                 </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: editingCard ? 'auto 1fr' : '1fr',
+                  gap: 8,
+                }}
+              >
+                {editingCard && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    style={{ color: 'var(--coral-700)', borderColor: 'var(--coral-700)' }}
+                    disabled={savingCard}
+                    onClick={() => void handleDeleteCard(editingCard)}
+                  >
+                    <Trash2 size={14} /> Xóa
+                  </button>
+                )}
+                <button type="submit" className="primary-btn" disabled={savingCard}>
+                  {savingCard ? 'Đang lưu...' : editingCard ? 'Lưu thay đổi thẻ' : 'Thêm thẻ tín dụng'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add / Edit Debt or Installment */}
+      {debtSheetOpen && (
+        <div className="modal-backdrop" onClick={() => !savingDebt && setDebtSheetOpen(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <form className="form-stack" onSubmit={handleSaveDebt}>
+              <div className="section-heading">
+                <span>
+                  {editingDebt ? '✏️ Sửa khoản Nợ / Trả góp' : '+ Thêm khoản Nợ / Trả góp'}
+                </span>
+                <button type="button" onClick={() => setDebtSheetOpen(false)}>✕</button>
+              </div>
+
+              <div>
+                <label className="field-label">Loại khoản</label>
+                <select
+                  className="select-input"
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value as typeof kind)}
+                >
+                  <option value="INSTALLMENT">Khoản Trả góp (Tự giữ tiền mỗi tháng)</option>
+                  <option value="BORROW">Nợ phải trả (Đi vay)</option>
+                  <option value="LEND">Nợ phải thu (Cho vay)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="field-label">
+                  {kind === 'INSTALLMENT' ? 'Tên món trả góp' : 'Tên người vay / chủ nợ'}
+                </label>
+                <input
+                  id="debt-title-input"
+                  className="text-input"
+                  type="text"
+                  placeholder={kind === 'INSTALLMENT' ? 'VD: iPhone 16, Xe máy' : 'VD: Anh Tuấn, Minh'}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: editingDebt ? '1fr 1fr' : '1fr',
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <label className="field-label">Tổng số tiền gốc (VND)</label>
+                  <MoneyInput
+                    id="debt-total-input"
+                    placeholder="VD: 15,000,000"
+                    value={totalStr}
+                    onValueChange={setTotalStr}
+                    style={{ fontSize: 15, fontWeight: 700 }}
+                    required
+                  />
+                </div>
+                {editingDebt && (
+                  <div>
+                    <label className="field-label">Số tiền còn lại (VND)</label>
+                    <MoneyInput
+                      id="debt-remaining-input"
+                      placeholder="VD: 5,000,000"
+                      value={remainingStr}
+                      onValueChange={setRemainingStr}
+                      style={{ fontSize: 15, fontWeight: 700 }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {kind === 'INSTALLMENT' ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+                  <div>
+                    <label className="field-label">Tổng số kỳ</label>
+                    <input
+                      className="text-input num"
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={monthsStr}
+                      onChange={(e) => setMonthsStr(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Đã đóng (kỳ)</label>
+                    <input
+                      className="text-input num"
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={paidMonthsStr}
+                      onChange={(e) => setPaidMonthsStr(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Ngày đóng/th</label>
+                    <input
+                      className="text-input num"
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={dueDayStr}
+                      onChange={(e) => setDueDayStr(e.target.value)}
+                    />
+                  </div>
+                </div>
               ) : (
+                <div>
+                  <label className="field-label">Ngày hẹn trả (tùy chọn)</label>
+                  <input
+                    className="text-input"
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {editingDebt && (
+                <div>
+                  <label className="field-label">Trạng thái</label>
+                  <select
+                    className="select-input"
+                    value={debtStatus}
+                    onChange={(e) => setDebtStatus(e.target.value as 'OPEN' | 'SETTLED')}
+                  >
+                    <option value="OPEN">Đang mở (Còn nợ / Đang trả góp)</option>
+                    <option value="SETTLED">Đã tất toán xong ✓</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="field-label">Ghi chú</label>
                 <input
                   className="text-input"
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  type="text"
+                  placeholder="Ghi chú (tùy chọn)"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
                 />
-              )}
-              <input
-                className="text-input"
-                type="text"
-                placeholder="Ghi chú (tùy chọn)"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
-              <button type="submit" className="primary-btn">Lưu vào Sổ Nợ</button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: editingDebt ? 'auto 1fr' : '1fr',
+                  gap: 8,
+                }}
+              >
+                {editingDebt && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    style={{ color: 'var(--coral-700)', borderColor: 'var(--coral-700)' }}
+                    disabled={savingDebt}
+                    onClick={() => void handleDeleteDebt(editingDebt)}
+                  >
+                    <Trash2 size={14} /> Xóa
+                  </button>
+                )}
+                <button type="submit" className="primary-btn" disabled={savingDebt}>
+                  {savingDebt ? 'Đang lưu...' : editingDebt ? 'Lưu thay đổi' : 'Lưu vào Sổ Nợ'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
