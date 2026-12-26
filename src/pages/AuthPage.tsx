@@ -84,15 +84,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
       <header style={{ textAlign: 'center' }}>
         <div
           style={{
-            width: 54,
-            height: 54,
-            borderRadius: 16,
-            background: 'var(--brand-orange)',
+            width: 58,
+            height: 58,
+            borderRadius: 18,
+            background: 'linear-gradient(135deg, var(--accent) 0%, var(--brand-teal) 100%)',
             color: '#fff',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            marginBottom: 10,
+            marginBottom: 12,
             boxShadow: 'var(--shadow-hero)',
           }}
         >

@@ -1,16 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { Mic, MicOff, Plus } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Mic,
+  MicOff,
+  Moon,
+  Plus,
+  Sun,
+  Wallet,
+} from 'lucide-react';
 import { CategoryManagerSheet } from '../components/CategoryManagerSheet.tsx';
 import { MoneyInput } from '../components/MoneyInput.tsx';
 import { TransactionEditSheet } from '../components/TransactionEditSheet.tsx';
 import {
   apiFetch,
   enqueueOfflineQuickAdd,
-  formatShortDateTime,
   formatVnd,
   getStoredToken,
 } from '../lib/api.ts';
 import { resolveCategoryEmoji } from '../lib/categoryIcons.ts';
+import type { ThemeMode } from '../lib/theme.ts';
 import type {
   Account,
   Category,
@@ -28,6 +37,9 @@ interface HomeSafeToSpendProps {
   recentTransactions: TransactionItem[];
   reimbursementLinks?: ReimbursementLinkItem[];
   initialSharedText?: string;
+  theme: ThemeMode;
+  openEasyAddTrigger?: number;
+  onToggleTheme: () => void;
   onSelectWorkspace: (wsId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onOpenSwipeReview: () => void;
@@ -38,12 +50,41 @@ interface HomeSafeToSpendProps {
   onNotify: (msg: string) => void;
 }
 
+let lastConsumedQuickAddTrigger = 0;
+
 function getNowLocalDatetimeInput(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
     d.getHours()
   )}:${pad(d.getMinutes())}`;
+}
+
+function toLocalDateKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'unknown';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatDayGroupLabel(dateKey: string): string {
+  if (dateKey === 'unknown') return 'Khác';
+  const [y, m, day] = dateKey.split('-').map(Number);
+  const target = new Date(y, m - 1, day);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((today.getTime() - target.getTime()) / 86400000);
+  const ddmm = `${String(day).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+  if (diffDays === 0) return `Hôm nay • ${ddmm}`;
+  if (diffDays === 1) return `Hôm qua • ${ddmm}`;
+  const weekday = new Intl.DateTimeFormat('vi-VN', { weekday: 'short' }).format(target);
+  return y === now.getFullYear() ? `${weekday} • ${ddmm}` : `${weekday} • ${ddmm}/${y}`;
+}
+
+function formatTimeHHMM(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 }
 
 export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
@@ -54,6 +95,9 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   recentTransactions,
   reimbursementLinks = [],
   initialSharedText,
+  theme,
+  openEasyAddTrigger = 0,
+  onToggleTheme,
   onSelectWorkspace,
   onRefresh,
   onOpenSwipeReview,
@@ -68,7 +112,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const [recording, setRecording] = useState(false);
   const [txFilter, setTxFilter] = useState<'ALL' | 'EXPENSE' | 'INCOME' | 'REIMB' | 'TRANSFER'>('ALL');
 
-  // Clean Shopee Bottom Sheets (Zero clutter on Home screen!)
+  // Clean Bottom Sheets (Zero clutter on Home screen)
   const [activeSheet, setActiveSheet] = useState<
     null | 'EASY_ADD' | 'WALLETS' | 'CASH_RECONCILE' | 'WORKSPACES'
   >(null);
@@ -139,6 +183,14 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     }
     setActiveSheet('EASY_ADD');
   };
+
+  useEffect(() => {
+    if (openEasyAddTrigger > lastConsumedQuickAddTrigger) {
+      lastConsumedQuickAddTrigger = openEasyAddTrigger;
+      openEasyAddWithMode('EXPENSE');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openEasyAddTrigger]);
 
   const handleQuickSubmit = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
@@ -343,13 +395,48 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     }
   };
 
-  const filteredTransactions = recentTransactions.filter((t) => {
-    if (txFilter === 'EXPENSE') return t.type === 'EXPENSE';
-    if (txFilter === 'INCOME') return t.type === 'INCOME';
-    if (txFilter === 'TRANSFER') return t.type === 'TRANSFER';
-    if (txFilter === 'REIMB') return t.is_reimbursable === 1;
-    return true;
-  });
+  const filteredTransactions = useMemo(
+    () =>
+      recentTransactions.filter((t) => {
+        if (txFilter === 'EXPENSE') return t.type === 'EXPENSE';
+        if (txFilter === 'INCOME') return t.type === 'INCOME';
+        if (txFilter === 'TRANSFER') return t.type === 'TRANSFER';
+        if (txFilter === 'REIMB') return t.is_reimbursable === 1;
+        return true;
+      }),
+    [recentTransactions, txFilter]
+  );
+
+  const groupedTransactions = useMemo(() => {
+    const groups: Array<{
+      dateKey: string;
+      label: string;
+      dayExpenseVnd: number;
+      dayIncomeVnd: number;
+      items: TransactionItem[];
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+
+    for (const tx of filteredTransactions) {
+      const key = toLocalDateKey(tx.occurred_at);
+      let g = byKey.get(key);
+      if (!g) {
+        g = {
+          dateKey: key,
+          label: formatDayGroupLabel(key),
+          dayExpenseVnd: 0,
+          dayIncomeVnd: 0,
+          items: [],
+        };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      g.items.push(tx);
+      if (tx.type === 'EXPENSE') g.dayExpenseVnd += tx.net_amount_vnd;
+      if (tx.type === 'INCOME') g.dayIncomeVnd += tx.net_amount_vnd;
+    }
+    return groups;
+  }, [filteredTransactions]);
 
   const topAlert = summary.burnRateAlerts[0];
   const wsCatsForManual = categories.filter(
@@ -364,37 +451,130 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
 
   return (
     <div>
-      {/* 1. Shopee Signature Orange Top Banner + White Quick-Input Bar */}
-      <header className="shopee-banner">
-        <div className="shopee-top-row">
-          <h1 className="shopee-brand" style={{ margin: 0 }}>
-            <span>📒</span>
-            <span>Sổ Thu Chi</span>
-          </h1>
+      {/* 1. Apple / Timo Minimal Frosted Topbar */}
+      <header className="minimal-topbar">
+        <div className="minimal-brand-group">
+          <h1 className="minimal-brand-title">Sổ Thu Chi</h1>
           <button
             id="ws-picker-btn"
             type="button"
-            className="shopee-ws-chip"
+            className="ws-select-pill"
             onClick={() => setActiveSheet('WORKSPACES')}
           >
-            <span>Sổ: {summary.workspaceName}</span>
-            <span>▾</span>
+            <span>Sổ {summary.workspaceName}</span>
+            <ChevronDown size={13} />
           </button>
         </div>
 
-        <form className="shopee-search-bar" onSubmit={handleQuickSubmit}>
+        <div className="topbar-actions">
+          <button
+            id="theme-toggle-btn"
+            type="button"
+            className="icon-circle-btn"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+            title={theme === 'dark' ? 'Giao diện Sáng' : 'Giao diện Tối'}
+          >
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button
+            id="open-wallets-top-btn"
+            type="button"
+            className="icon-circle-btn"
+            onClick={() => setActiveSheet('WALLETS')}
+            aria-label="Quản lý ví và tài khoản"
+            title="Ví & Thẻ"
+          >
+            <Wallet size={18} />
+          </button>
+        </div>
+      </header>
+
+      <div className="home-container">
+        {/* 2. Hero Floating Balance Card */}
+        <section className="hero-balance-card" aria-label="Tổng số dư ví và thu chi tháng">
+          <div className="hero-top-row">
+            <span className="hero-caption">Tổng số dư các ví</span>
+            <button
+              id="open-wallets-sheet-btn"
+              type="button"
+              className="hero-wallets-pill"
+              onClick={() => setActiveSheet('WALLETS')}
+            >
+              <span>{wsAccounts.length} ví</span>
+              <ChevronRight size={13} />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="hero-balance-btn"
+            onClick={() => setActiveSheet('WALLETS')}
+          >
+            <div
+              id="total-balance-value"
+              className={`hero-balance-amount ${summary.totalAccountBalanceVnd < 0 ? 'negative' : ''}`}
+            >
+              {formatVnd(summary.totalAccountBalanceVnd)}
+            </div>
+            <div className="hero-sub-note num">
+              <span>Hôm nay chi: {formatVnd(summary.spentTodayVnd)}</span>
+              {isPersonal && summary.totalDebtPayableVnd > 0 && (
+                <>
+                  <span>•</span>
+                  <span style={{ color: 'var(--brand-orange)', fontWeight: 600 }}>
+                    Nợ phải trả: {formatVnd(summary.totalDebtPayableVnd)}
+                  </span>
+                </>
+              )}
+            </div>
+          </button>
+
+          <div className="hero-metrics-grid">
+            <button
+              type="button"
+              className="hero-metric-box"
+              onClick={onOpenStats}
+            >
+              <span className="hero-metric-label">
+                <span>Thu tháng này</span>
+              </span>
+              <span className="hero-metric-val income">
+                +{formatVnd(summary.extraIncomeMonthVnd)}
+              </span>
+            </button>
+
+            <button
+              id="open-stats-from-card-btn"
+              type="button"
+              className="hero-metric-box"
+              onClick={onOpenStats}
+            >
+              <span className="hero-metric-label">
+                <span>Chi tháng này</span>
+                <ChevronRight size={13} />
+              </span>
+              <span className="hero-metric-val expense">
+                -{formatVnd(summary.spentMonthNetVnd)}
+              </span>
+            </button>
+          </div>
+        </section>
+
+        {/* 3. Natural-Language Quick Input Pill */}
+        <form className="quick-input-pill" onSubmit={handleQuickSubmit}>
           <input
             id="quick-add-input"
-            className="shopee-search-input"
+            className="quick-input-field"
             type="text"
-            placeholder='Gõ nhanh: "phở 45k", "đổ xăng 60k momo"...'
+            placeholder='Gõ nhanh: "phở 45k", "xăng 60k momo"...'
             value={quickText}
             onChange={(e) => setQuickText(e.target.value)}
           />
           <button
             id="quick-add-voice-btn"
             type="button"
-            className={`shopee-mic-btn ${recording ? 'recording' : ''}`}
+            className={`quick-mic-btn ${recording ? 'recording' : ''}`}
             onClick={handleVoiceToggle}
             aria-label="Nhập giọng nói"
           >
@@ -403,305 +583,225 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           <button
             id="quick-add-submit-btn"
             type="submit"
-            className="shopee-record-btn"
+            className="quick-send-btn"
             disabled={submitting || !quickText.trim()}
           >
             Ghi
           </button>
         </form>
-      </header>
 
-      {/* 2. Floating ShopeePay-Style Wallet & Monthly Thu/Chi Card */}
-      <section className="shopee-wallet-float" aria-label="Tổng số dư ví và thu chi tháng">
-        <button
-          id="open-wallets-sheet-btn"
-          type="button"
-          className="wallet-left"
-          onClick={() => setActiveSheet('WALLETS')}
-        >
-          <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-            Tổng số dư các ví ›
-          </div>
-          <div
-            id="total-balance-value"
-            className="safe-big-num"
-            style={{ color: summary.totalAccountBalanceVnd < 0 ? 'var(--coral-700)' : 'var(--ink-primary)' }}
-          >
-            {formatVnd(summary.totalAccountBalanceVnd)}
-          </div>
-          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }} className="num">
-            {isPersonal && summary.totalDebtPayableVnd > 0
-              ? `Nợ phải trả: ${formatVnd(summary.totalDebtPayableVnd)}`
-              : `Hôm nay đã chi: ${formatVnd(summary.spentTodayVnd)}`}
-          </div>
-        </button>
-
-        <button
-          id="open-stats-from-card-btn"
-          type="button"
-          className="wallet-right"
-          onClick={onOpenStats}
-        >
-          <div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Thu tháng này</div>
-            <div
-              className="num"
-              style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--brand-teal)' }}
-            >
-              +{formatVnd(summary.extraIncomeMonthVnd)}
-            </div>
-          </div>
-          <div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Chi tháng này ›</div>
-            <div
-              className="num"
-              style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--brand-orange)' }}
-            >
-              -{formatVnd(summary.spentMonthNetVnd)}
-            </div>
-          </div>
-        </button>
-      </section>
-
-      {/* 3. Shopee 8-Icon Quick Action Grid */}
-      <section className="shopee-section-flat">
-        <div className="shopee-icon-grid">
+        {/* 4. Sleek Single-Row Quick Action Pills */}
+        <section className="pill-rail" aria-label="Thao tác nhanh">
           <button
-            id="tile-easy-add"
+            id="tile-budget"
             type="button"
-            className="shortcut-tile"
-            onClick={() => openEasyAddWithMode('EXPENSE')}
+            className="action-pill"
+            onClick={onOpenBudget}
           >
-            <span className="shortcut-box" style={{ background: '#FFF1EE' }}>
-              ➕
-            </span>
-            <span className="shortcut-label">Ghi thu chi</span>
-          </button>
-
-          <button
-            id="tile-stats"
-            type="button"
-            className="shortcut-tile"
-            onClick={onOpenStats}
-          >
-            <span className="shortcut-box" style={{ background: '#E0F2FE' }}>
-              📊
-            </span>
-            <span className="shortcut-label">Thống kê</span>
-          </button>
-
-          <button
-            id="tile-debts"
-            type="button"
-            className="shortcut-tile"
-            onClick={onOpenDebts}
-          >
-            <span className="shortcut-box" style={{ background: '#FFE4E6' }}>
-              💳
-            </span>
-            <span className="shortcut-label">Sổ Nợ &amp; Thẻ</span>
-            {summary.creditCardDebtVnd > 0 && (
-              <span className="tile-badge">!</span>
-            )}
+            <span>🎯</span>
+            <span>Ngân sách</span>
           </button>
 
           <button
             id="tile-review"
             type="button"
-            className="shortcut-tile"
+            className="action-pill"
             onClick={onOpenSwipeReview}
           >
-            <span className="shortcut-box" style={{ background: '#FEF3C7' }}>
-              ⚡
-            </span>
-            <span className="shortcut-label">Duyệt nhanh</span>
+            <span>⚡</span>
+            <span>Duyệt nhanh</span>
             {summary.pendingReviewCount > 0 && (
-              <span className="tile-badge">{summary.pendingReviewCount}</span>
+              <span className="action-pill-badge">{summary.pendingReviewCount}</span>
             )}
+          </button>
+
+          <button
+            id="tile-transfer"
+            type="button"
+            className="action-pill"
+            onClick={() => openEasyAddWithMode('TRANSFER')}
+          >
+            <span>⇄</span>
+            <span>Chuyển ví</span>
           </button>
 
           <button
             id="tile-reimb"
             type="button"
-            className="shortcut-tile"
+            className="action-pill"
             onClick={onOpenLedger}
           >
-            <span className="shortcut-box" style={{ background: '#E6F7F4' }}>
-              🤝
-            </span>
-            <span className="shortcut-label">Chi hộ nhóm</span>
+            <span>🤝</span>
+            <span>Chi hộ</span>
             {summary.openReceivableVnd > 0 && (
-              <span className="tile-badge" style={{ background: 'var(--brand-teal)' }}>
-                !
-              </span>
+              <span className="action-pill-badge teal">!</span>
+            )}
+          </button>
+
+          <button
+            id="tile-debts"
+            type="button"
+            className="action-pill"
+            onClick={onOpenDebts}
+          >
+            <span>💳</span>
+            <span>Thẻ &amp; Nợ</span>
+            {summary.creditCardDebtVnd > 0 && (
+              <span className="action-pill-badge">!</span>
             )}
           </button>
 
           <button
             id="tile-cash"
             type="button"
-            className="shortcut-tile"
+            className="action-pill"
             onClick={() => setActiveSheet('CASH_RECONCILE')}
           >
-            <span className="shortcut-box" style={{ background: '#EFF6FF' }}>
-              💵
-            </span>
-            <span className="shortcut-label">Khớp tiền mặt</span>
-          </button>
-
-          <button
-            id="tile-wallets"
-            type="button"
-            className="shortcut-tile"
-            onClick={() => setActiveSheet('WALLETS')}
-          >
-            <span className="shortcut-box" style={{ background: '#F3E8FF' }}>
-              🏦
-            </span>
-            <span className="shortcut-label">Ví &amp; Thẻ</span>
+            <span>💵</span>
+            <span>Khớp tiền mặt</span>
           </button>
 
           <button
             id="tile-csv"
             type="button"
-            className="shortcut-tile"
+            className="action-pill"
             onClick={handleExportCsv}
           >
-            <span className="shortcut-box" style={{ background: '#ECFCCB' }}>
-              📥
-            </span>
-            <span className="shortcut-label">Xuất Excel</span>
+            <span>📥</span>
+            <span>Xuất Excel</span>
           </button>
-        </div>
-      </section>
+        </section>
 
-      {/* 4. Single-Line Compact Burn Rate Flash Notice */}
-      {topAlert && (
-        <div className="flash-notice-bar">
-          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            <span className="flash-tag">LƯU Ý</span>
-            <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% hạn mức tháng
-          </div>
-          <button
-            type="button"
-            onClick={onOpenBudget}
-            style={{ color: 'var(--brand-orange)', fontWeight: 700, fontSize: 12, flexShrink: 0 }}
-          >
-            Xem ›
-          </button>
-        </div>
-      )}
-
-      {/* 5. Clean Shopee Underline Transaction Feed (Tappable rows + Active Chi hộ & Chuyển ví toolbars!) */}
-      <section style={{ background: 'var(--bg-surface)' }}>
-        <div className="underline-tabs">
-          {(
-            [
-              ['ALL', 'Tất cả'],
-              ['EXPENSE', 'Khoản chi'],
-              ['INCOME', 'Khoản thu'],
-              ['REIMB', 'Chi hộ'],
-              ['TRANSFER', 'Chuyển ví'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`u-tab ${txFilter === key ? 'active' : ''}`}
-              onClick={() => setTxFilter(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Dedicated Action Bar for Chi hộ Tab */}
-        {txFilter === 'REIMB' && (
-          <div
-            style={{
-              margin: '10px 14px 4px',
-              padding: '10px 12px',
-              borderRadius: 10,
-              background: 'var(--brand-teal-soft)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand-teal)' }}>
-                🤝 Đang ứng chi hộ:{' '}
-                <span className="num">{formatVnd(openReimbTotalVnd)}</span>
-              </div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 1 }}>
-                Chạm vào khoản chi để thu tiền bạn trả hoặc mở{' '}
-                <button
-                  type="button"
-                  onClick={onOpenLedger}
-                  style={{
-                    color: 'var(--brand-teal)',
-                    fontWeight: 700,
-                    textDecoration: 'underline',
-                    padding: 0,
-                  }}
-                >
-                  Sổ chi hộ đầy đủ
-                </button>
-              </div>
+        {/* 5. Compact Minimal Burn Rate Alert */}
+        {topAlert && (
+          <div className="minimal-alert-card">
+            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% hạn mức tháng
             </div>
             <button
-              id="home-add-reimb-btn"
               type="button"
-              className="primary-btn"
-              style={{ height: 32, padding: '0 11px', fontSize: 12, background: 'var(--brand-teal)', flexShrink: 0 }}
-              onClick={() => openEasyAddWithMode('EXPENSE', true)}
+              onClick={onOpenBudget}
+              style={{ color: 'inherit', fontWeight: 700, fontSize: 12, flexShrink: 0 }}
             >
-              + Ghi Chi hộ
+              Xem ›
             </button>
           </div>
         )}
 
-        {/* Dedicated Action Bar for Chuyển ví Tab */}
-        {txFilter === 'TRANSFER' && (
-          <div
-            style={{
-              margin: '10px 14px 4px',
-              padding: '10px 12px',
-              borderRadius: 10,
-              background: 'var(--bg-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                ⇄ Chuyển tiền nội bộ giữa các ví
-              </div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 1 }}>
-                Tự trừ ví nguồn &amp; cộng ví nhận • Tính 0đ chi tiêu
-              </div>
-            </div>
-            <button
-              id="home-add-transfer-btn"
-              type="button"
-              className="primary-btn"
-              style={{ height: 32, padding: '0 11px', fontSize: 12, flexShrink: 0 }}
-              onClick={() => openEasyAddWithMode('TRANSFER')}
-            >
-              + Chuyển ví
-            </button>
+        {/* 6. Filter Pills + Date-Grouped Transaction Feed */}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="feed-filter-bar">
+            {(
+              [
+                ['ALL', 'Tất cả'],
+                ['EXPENSE', 'Khoản chi'],
+                ['INCOME', 'Khoản thu'],
+                ['REIMB', 'Chi hộ'],
+                ['TRANSFER', 'Chuyển ví'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`feed-filter-pill ${txFilter === key ? 'active' : ''}`}
+                onClick={() => setTxFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-        )}
 
-        <div style={{ padding: '0 14px' }}>
-          {filteredTransactions.length === 0 ? (
+          {/* Dedicated Action Bar for Chi hộ Tab */}
+          {txFilter === 'REIMB' && (
             <div
               style={{
+                padding: '11px 13px',
+                borderRadius: 14,
+                background: 'var(--brand-teal-soft)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand-teal)' }}>
+                  🤝 Đang ứng chi hộ:{' '}
+                  <span className="num">{formatVnd(openReimbTotalVnd)}</span>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                  Chạm khoản chi để thu tiền hoặc mở{' '}
+                  <button
+                    type="button"
+                    onClick={onOpenLedger}
+                    style={{
+                      color: 'var(--brand-teal)',
+                      fontWeight: 700,
+                      textDecoration: 'underline',
+                      padding: 0,
+                    }}
+                  >
+                    Sổ chi hộ đầy đủ
+                  </button>
+                </div>
+              </div>
+              <button
+                id="home-add-reimb-btn"
+                type="button"
+                className="primary-btn"
+                style={{
+                  height: 34,
+                  padding: '0 12px',
+                  fontSize: 12,
+                  background: 'var(--brand-teal)',
+                  color: '#ffffff',
+                  flexShrink: 0,
+                }}
+                onClick={() => openEasyAddWithMode('EXPENSE', true)}
+              >
+                + Chi hộ
+              </button>
+            </div>
+          )}
+
+          {/* Dedicated Action Bar for Chuyển ví Tab */}
+          {txFilter === 'TRANSFER' && (
+            <div
+              className="surface-card"
+              style={{
+                padding: '11px 13px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                  ⇄ Chuyển tiền nội bộ giữa các ví
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                  Tự trừ ví nguồn &amp; cộng ví nhận • Tính 0đ chi tiêu
+                </div>
+              </div>
+              <button
+                id="home-add-transfer-btn"
+                type="button"
+                className="primary-btn"
+                style={{ height: 34, padding: '0 12px', fontSize: 12, flexShrink: 0 }}
+                onClick={() => openEasyAddWithMode('TRANSFER')}
+              >
+                + Chuyển ví
+              </button>
+            </div>
+          )}
+
+          {groupedTransactions.length === 0 ? (
+            <div
+              className="surface-card"
+              style={{
                 textAlign: 'center',
-                padding: '28px 12px',
+                padding: '28px 14px',
                 color: 'var(--ink-secondary)',
                 fontSize: 13,
                 display: 'flex',
@@ -715,7 +815,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   ? 'Chưa có khoản Chi hộ nào. Bạn cũng có thể chạm vào bất kỳ khoản chi nào để bật đánh dấu Chi hộ!'
                   : txFilter === 'TRANSFER'
                     ? 'Chưa có giao dịch Chuyển ví nội bộ nào.'
-                    : 'Chưa có giao dịch nào trong mục này.'}
+                    : 'Chưa có giao dịch nào trong mục này. Bấm nút + ở giữa bên dưới để ghi ngay!'}
               </div>
               {txFilter === 'REIMB' && (
                 <button
@@ -739,77 +839,113 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               )}
             </div>
           ) : (
-            <div className="tx-list">
-              {filteredTransactions.map((tx) => {
-                const emoji =
-                  tx.type === 'TRANSFER'
-                    ? '⇄'
-                    : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
-                return (
-                  <div
-                    key={tx.id}
-                    className="tx-item"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setEditingTx(tx)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
-                    }}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <div className="tx-avatar">{emoji}</div>
-                    <div className="tx-main">
-                      <div className="tx-title">{tx.note || tx.counterparty || 'Giao dịch'}</div>
-                      <div className="tx-sub">
-                        <span>{tx.account_name}</span>
-                        <span>•</span>
-                        <span>
-                          {tx.type === 'TRANSFER'
-                            ? 'Chuyển ví (0đ chi)'
-                            : tx.category_name ?? 'Khác'}
+            groupedTransactions.map((group) => (
+              <div key={group.dateKey} className="tx-day-group">
+                <div className="tx-day-header">
+                  <span className="tx-day-label">{group.label}</span>
+                  <span className="tx-day-total">
+                    {group.dayExpenseVnd > 0 && group.dayIncomeVnd > 0 ? (
+                      <>
+                        <span style={{ color: 'var(--brand-teal)', marginRight: 6 }}>
+                          +{formatVnd(group.dayIncomeVnd)}
                         </span>
-                        {tx.is_reimbursable === 1 && (
-                          <span className="tx-badge reimb">
-                            {tx.net_amount_vnd > 0 ? '💸 Thu bạn trả' : '✓ Đã thu đủ'}
-                          </span>
-                        )}
-                      </div>
-                      {typeof tx.balance_after_vnd === 'number' && (
+                        <span style={{ color: 'var(--brand-orange)' }}>
+                          -{formatVnd(group.dayExpenseVnd)}
+                        </span>
+                      </>
+                    ) : group.dayExpenseVnd > 0 ? (
+                      <span style={{ color: 'var(--brand-orange)' }}>
+                        Chi -{formatVnd(group.dayExpenseVnd)}
+                      </span>
+                    ) : group.dayIncomeVnd > 0 ? (
+                      <span style={{ color: 'var(--brand-teal)' }}>
+                        Thu +{formatVnd(group.dayIncomeVnd)}
+                      </span>
+                    ) : (
+                      <span>{group.items.length} giao dịch</span>
+                    )}
+                  </span>
+                </div>
+
+                <div className="tx-day-card">
+                  <div className="tx-list">
+                    {group.items.map((tx) => {
+                      const emoji =
+                        tx.type === 'TRANSFER'
+                          ? '⇄'
+                          : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
+                      return (
                         <div
-                          style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
-                          className="num"
+                          key={tx.id}
+                          className="tx-item"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setEditingTx(tx)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                          }}
+                          style={{ cursor: 'pointer' }}
                         >
-                          Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                          <div className="tx-avatar">{emoji}</div>
+                          <div className="tx-main">
+                            <div className="tx-title">
+                              {tx.note || tx.counterparty || 'Giao dịch'}
+                            </div>
+                            <div className="tx-sub">
+                              <span>{tx.account_name}</span>
+                              <span>•</span>
+                              <span>
+                                {tx.type === 'TRANSFER'
+                                  ? 'Chuyển ví (0đ chi)'
+                                  : tx.category_name ?? 'Khác'}
+                              </span>
+                              {tx.is_reimbursable === 1 && (
+                                <span className="tx-badge reimb">
+                                  {tx.net_amount_vnd > 0 ? '💸 Thu bạn trả' : '✓ Đã thu đủ'}
+                                </span>
+                              )}
+                            </div>
+                            {typeof tx.balance_after_vnd === 'number' && (
+                              <div
+                                style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
+                                className="num"
+                              >
+                                Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                              </div>
+                            )}
+                          </div>
+                          <div className="tx-amount-col">
+                            <div className={`tx-amount ${tx.type.toLowerCase()}`}>
+                              {tx.type === 'EXPENSE'
+                                ? `-${formatVnd(tx.net_amount_vnd)}`
+                                : tx.type === 'INCOME'
+                                  ? `+${formatVnd(tx.net_amount_vnd)}`
+                                  : tx.note &&
+                                      /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note)
+                                    ? `+${formatVnd(tx.amount_vnd)}`
+                                    : tx.note &&
+                                        /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note)
+                                      ? `-${formatVnd(tx.amount_vnd)}`
+                                      : formatVnd(tx.amount_vnd)}
+                            </div>
+                            {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
+                              <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
+                            ) : (
+                              <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                                {formatTimeHHMM(tx.occurred_at)} · ✎
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
-                    <div className="tx-amount-col">
-                      <div className={`tx-amount ${tx.type.toLowerCase()}`}>
-                        {tx.type === 'EXPENSE'
-                          ? `-${formatVnd(tx.net_amount_vnd)}`
-                          : tx.type === 'INCOME'
-                            ? `+${formatVnd(tx.net_amount_vnd)}`
-                            : tx.note && /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note)
-                              ? `+${formatVnd(tx.amount_vnd)}`
-                              : tx.note && /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note)
-                                ? `-${formatVnd(tx.amount_vnd)}`
-                                : formatVnd(tx.amount_vnd)}
-                      </div>
-                      {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
-                        <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
-                      ) : (
-                        <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
-                          {formatShortDateTime(tx.occurred_at)} · ✎
-                        </div>
-                      )}
-                    </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              </div>
+            ))
           )}
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* Bottom Sheets */}
       {activeSheet && (
@@ -945,17 +1081,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       </div>
                     </div>
                     {accounts.find((a) => a.id === manualToAccId)?.kind === 'CREDIT' && (
-                      <div
-                        style={{
-                          fontSize: 11.5,
-                          color: '#1E40AF',
-                          background: '#EFF6FF',
-                          border: '1px solid #BFDBFE',
-                          borderRadius: 8,
-                          padding: '7px 10px',
-                          lineHeight: 1.4,
-                        }}
-                      >
+                      <div className="info-callout">
                         💳 <strong>Nạp / Trả Thẻ tín dụng:</strong> Trừ số dư ở tài khoản nguồn và <strong>cộng lại hạn mức</strong> cho thẻ tín dụng (không tính trùng vào chi tiêu).
                       </div>
                     )}

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
+  ChevronLeft,
   CreditCard,
   Home,
-  PieChart,
+  Moon,
+  Plus,
+  Sun,
   User,
 } from 'lucide-react';
 import {
@@ -11,6 +14,7 @@ import {
   flushOfflineQuickQueue,
   setStoredToken,
 } from './lib/api.ts';
+import { applyTheme, getStoredTheme, type ThemeMode } from './lib/theme.ts';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { ConnectAndSimulatorPage } from './pages/ConnectAndSimulatorPage.tsx';
 import { DebtAndCreditPage } from './pages/DebtAndCreditPage.tsx';
@@ -102,6 +106,21 @@ export const App: React.FC = () => {
     initialSnap?.reimbursementLinks ?? []
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
+  const [quickAddTrigger, setQuickAddTrigger] = useState(0);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      return next;
+    });
+  }, []);
+
+  const handleOpenQuickAddFromNav = useCallback(() => {
+    setActiveTab('home');
+    setQuickAddTrigger((n) => n + 1);
+  }, []);
 
   const sharedTextParam = (() => {
     const p = new URLSearchParams(window.location.search);
@@ -241,18 +260,29 @@ export const App: React.FC = () => {
     <div className="app-frame">
       {toast && <div className="toast-pill">{toast}</div>}
 
-      {/* Secondary Sub-page Orange Header when not on Home */}
+      {/* Minimal Frosted Sub-page Header when not on Home */}
       {activeTab !== 'home' && (
-        <header className="shopee-banner compact">
-          <div className="shopee-top-row" style={{ marginBottom: 0 }}>
+        <header className="subpage-header">
+          <button
+            type="button"
+            className="subpage-back-btn"
+            onClick={() => setActiveTab('home')}
+          >
+            <ChevronLeft size={16} />
+            <span>Trang chủ</span>
+          </button>
+          <div className="topbar-actions">
+            <span className="subpage-ws-chip">Sổ: {activeWorkspace?.name}</span>
             <button
               type="button"
-              onClick={() => setActiveTab('home')}
-              style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}
+              className="icon-circle-btn"
+              style={{ width: 34, height: 34 }}
+              onClick={handleToggleTheme}
+              aria-label={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              title={theme === 'dark' ? 'Giao diện Sáng' : 'Giao diện Tối'}
             >
-              &larr; Sổ Thu Chi
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
-            <span className="shopee-ws-chip">Sổ: {activeWorkspace?.name}</span>
           </div>
         </header>
       )}
@@ -268,6 +298,9 @@ export const App: React.FC = () => {
             recentTransactions={recentTransactions}
             reimbursementLinks={reimbursementLinks}
             initialSharedText={sharedTextParam}
+            theme={theme}
+            openEasyAddTrigger={quickAddTrigger}
+            onToggleTheme={handleToggleTheme}
             onSelectWorkspace={handleWorkspaceSwitch}
             onRefresh={() => loadFinanceData(activeWorkspace?.id)}
             onOpenSwipeReview={() => setActiveTab('review')}
@@ -338,6 +371,9 @@ export const App: React.FC = () => {
             user={user}
             activeWorkspaceId={activeWorkspace?.id}
             activeWorkspaceName={activeWorkspace?.name}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
+            onOpenBudget={() => setActiveTab('plan')}
             onUserUpdated={setUser}
             onRefreshFinance={() => loadFinanceData(activeWorkspace?.id)}
             onLogout={handleLogout}
@@ -346,15 +382,15 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Clean Shopee-Style 5-Tab Bottom Navigation */}
+      {/* Apple / Timo Minimal Frosted Bottom Navigation with Center "+" FAB */}
       <nav className="bottom-nav" aria-label="Điều hướng chính">
         <button
           id="nav-tab-home"
           type="button"
-          className={`nav-tab ${activeTab === 'home' || activeTab === 'ledger' || activeTab === 'review' ? 'active' : ''}`}
+          className={`nav-tab ${activeTab === 'home' || activeTab === 'ledger' || activeTab === 'review' || activeTab === 'plan' ? 'active' : ''}`}
           onClick={() => setActiveTab('home')}
         >
-          <Home size={19} />
+          <Home size={20} />
           <span>Trang chủ</span>
           {(summary?.pendingReviewCount ?? 0) > 0 && activeTab !== 'review' && (
             <span className="nav-badge">{summary!.pendingReviewCount}</span>
@@ -367,9 +403,22 @@ export const App: React.FC = () => {
           className={`nav-tab ${activeTab === 'stats' ? 'active' : ''}`}
           onClick={() => setActiveTab('stats')}
         >
-          <BarChart3 size={19} />
+          <BarChart3 size={20} />
           <span>Thống kê</span>
         </button>
+
+        <div className="nav-fab-wrap">
+          <button
+            id="nav-tab-add"
+            type="button"
+            className="nav-fab-btn"
+            onClick={handleOpenQuickAddFromNav}
+            aria-label="Ghi thu chi nhanh"
+            title="Ghi thu chi nhanh"
+          >
+            <Plus size={24} strokeWidth={2.6} />
+          </button>
+        </div>
 
         <button
           id="nav-tab-debts"
@@ -377,18 +426,8 @@ export const App: React.FC = () => {
           className={`nav-tab ${activeTab === 'debts' ? 'active' : ''}`}
           onClick={() => setActiveTab('debts')}
         >
-          <CreditCard size={19} />
+          <CreditCard size={20} />
           <span>Sổ Nợ</span>
-        </button>
-
-        <button
-          id="nav-tab-plan"
-          type="button"
-          className={`nav-tab ${activeTab === 'plan' ? 'active' : ''}`}
-          onClick={() => setActiveTab('plan')}
-        >
-          <PieChart size={19} />
-          <span>Ngân sách</span>
         </button>
 
         <button
@@ -397,7 +436,7 @@ export const App: React.FC = () => {
           className={`nav-tab ${activeTab === 'connect' ? 'active' : ''}`}
           onClick={() => setActiveTab('connect')}
         >
-          <User size={19} />
+          <User size={20} />
           <span>Tiện ích</span>
         </button>
       </nav>

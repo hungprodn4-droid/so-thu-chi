@@ -3,9 +3,12 @@ import {
   Copy,
   Download,
   LogOut,
+  Moon,
+  PieChart,
   RefreshCw,
   Share2,
   Smartphone,
+  Sun,
   Terminal,
   Trash2,
   Zap,
@@ -18,12 +21,16 @@ import {
   checkServerBuildAndAutoReload,
   forceRefreshApp,
 } from '../lib/pwaAutoUpdate.ts';
+import type { ThemeMode } from '../lib/theme.ts';
 import type { UserProfile } from '../types.ts';
 
 interface ConnectAndSimulatorPageProps {
   user: UserProfile;
   activeWorkspaceId?: string;
   activeWorkspaceName?: string;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
+  onOpenBudget?: () => void;
   onUserUpdated: (u: UserProfile) => void;
   onRefreshFinance: () => Promise<void>;
   onLogout: () => void;
@@ -34,6 +41,9 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   user,
   activeWorkspaceId,
   activeWorkspaceName,
+  theme = 'light',
+  onToggleTheme,
+  onOpenBudget,
   onUserUpdated,
   onRefreshFinance,
   onLogout,
@@ -294,12 +304,65 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
     <>
       <div className="page-title-row">
         <div>
-          <h1 className="page-h1">Tự động hóa & Tiện ích</h1>
+          <h1 className="page-h1">Tự động hóa &amp; Tiện ích</h1>
           <p className="page-subtitle">
-            Tự động cập nhật • Lưu mây vĩnh viễn • Webhook • Telegram Bot
+            Giao diện Sáng/Tối • Lưu mây vĩnh viễn • Webhook • Gmail
           </p>
         </div>
       </div>
+
+      {/* Appearance & Quick Shortcuts Card */}
+      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              {theme === 'dark' ? '🌙 Chế độ Tối (Obsidian)' : '☀️ Chế độ Sáng (Tối giản)'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Bật tắt 1 chạm, tự nhớ cho các lần mở sau
+            </div>
+          </div>
+          {onToggleTheme && (
+            <button
+              id="utilities-theme-toggle-btn"
+              type="button"
+              className="secondary-btn"
+              style={{ height: 34, padding: '0 12px', fontSize: 12.5, flexShrink: 0 }}
+              onClick={onToggleTheme}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+              {theme === 'dark' ? 'Chuyển Sáng' : 'Chuyển Tối'}
+            </button>
+          )}
+        </div>
+
+        {onOpenBudget && (
+          <button
+            type="button"
+            className="secondary-btn"
+            style={{
+              width: '100%',
+              justifyContent: 'space-between',
+              padding: '0 13px',
+              height: 40,
+            }}
+            onClick={onOpenBudget}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <PieChart size={16} />
+              <span>Ngân sách, Danh mục &amp; Quỹ định kỳ</span>
+            </span>
+            <span style={{ color: 'var(--ink-secondary)' }}>Mở ›</span>
+          </button>
+        )}
+      </section>
 
       {/* Zero-Touch Auto-Update & Cloud Storage Status */}
       <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -751,17 +814,7 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
                 </button>
               </div>
 
-              <div
-                style={{
-                  background: '#FFF1F0',
-                  border: '1px solid #FFCCC7',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  fontSize: 12.5,
-                  color: '#A8071A',
-                  lineHeight: 1.45,
-                }}
-              >
+              <div className="danger-callout">
                 <strong>Lưu ý:</strong> Thao tác này không thể hoàn tác. Bạn nên bấm{' '}
                 <strong>Sao lưu</strong> trước nếu cần giữ lại lịch sử cũ. Các Ví, Danh mục và Cài
                 đặt của bạn vẫn được giữ nguyên.
