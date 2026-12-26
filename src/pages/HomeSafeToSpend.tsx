@@ -24,6 +24,7 @@ import {
   getWalletVisual,
   isCreditCardOutflowTransfer,
   isCreditLimitRestoreTx,
+  WALLET_COLOR_PRESETS,
 } from '../lib/walletStyles.ts';
 import type {
   Account,
@@ -116,7 +117,6 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [txFilter, setTxFilter] = useState<'ALL' | 'EXPENSE' | 'INCOME' | 'REIMB' | 'TRANSFER'>('ALL');
-  const [txViewMode, setTxViewMode] = useState<'BY_DATE' | 'BY_WALLET'>('BY_WALLET');
   const [walletFilterId, setWalletFilterId] = useState<string>('ALL');
 
   // Clean Bottom Sheets (Zero clutter on Home screen)
@@ -151,12 +151,14 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const [editAccBalance, setEditAccBalance] = useState('');
   const [editAccHint, setEditAccHint] = useState('');
   const [editAccLimit, setEditAccLimit] = useState('');
+  const [editAccColor, setEditAccColor] = useState<string>('');
 
   const [addingAccount, setAddingAccount] = useState(false);
   const [newAccKind, setNewAccKind] = useState<'BANK' | 'EWALLET' | 'CASH' | 'CREDIT'>('BANK');
   const [newAccName, setNewAccName] = useState('');
   const [newAccBalance, setNewAccBalance] = useState('');
   const [newAccHint, setNewAccHint] = useState('');
+  const [newAccColor, setNewAccColor] = useState<string>('');
 
   useEffect(() => {
     if (initialSharedText) setQuickText(initialSharedText);
@@ -446,42 +448,16 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     return groups;
   }, [filteredTransactions]);
 
-  const groupedByWallet = useMemo(() => {
-    const groups: Array<{
-      accountId: string;
-      accountName: string;
-      accountKind: string;
-      expenseVnd: number;
-      incomeVnd: number;
-      items: TransactionItem[];
-    }> = [];
-    const byAcc = new Map<string, (typeof groups)[number]>();
-
-    for (const tx of filteredTransactions) {
-      let g = byAcc.get(tx.account_id);
-      if (!g) {
-        g = {
-          accountId: tx.account_id,
-          accountName: tx.account_name,
-          accountKind: tx.account_kind,
-          expenseVnd: 0,
-          incomeVnd: 0,
-          items: [],
-        };
-        byAcc.set(tx.account_id, g);
-        groups.push(g);
-      }
-      g.items.push(tx);
-      if (tx.type === 'EXPENSE') g.expenseVnd += tx.net_amount_vnd;
-      if (tx.type === 'INCOME') g.incomeVnd += tx.net_amount_vnd;
-    }
-    return groups;
-  }, [filteredTransactions]);
+  const accountColorById = useMemo(
+    () => new Map(accounts.map((a) => [a.id, a.color ?? null])),
+    [accounts]
+  );
 
   const isDark = theme === 'dark';
 
-  const renderTxRow = (tx: TransactionItem, showWalletStrip: boolean, showDateInTime = false) => {
-    const wVis = getWalletVisual(tx.account_kind, tx.account_name, tx.account_id);
+  const renderTxRow = (tx: TransactionItem) => {
+    const customColor = accountColorById.get(tx.account_id) ?? tx.account_color ?? null;
+    const wVis = getWalletVisual(tx.account_kind, tx.account_name, tx.account_id, customColor);
     const isCcRestore = isCreditLimitRestoreTx(tx);
     const isCcPayOut = isCreditCardOutflowTransfer(tx);
     const emoji = isCcRestore
@@ -496,7 +472,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     return (
       <div
         key={tx.id}
-        className={`tx-item ${showWalletStrip ? 'with-wallet-strip' : ''}`}
+        className="tx-item with-wallet-strip"
         role="button"
         tabIndex={0}
         onClick={() => setEditingTx(tx)}
@@ -505,12 +481,10 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
         }}
         style={{ cursor: 'pointer' }}
       >
-        {showWalletStrip && (
-          <div
-            className="wallet-left-strip"
-            style={{ background: isCcRestore ? '#0284C7' : wVis.accent }}
-          />
-        )}
+        <div
+          className="wallet-left-strip"
+          style={{ background: isCcRestore ? '#0284C7' : wVis.accent }}
+        />
         <div
           className="tx-avatar"
           style={{
@@ -527,18 +501,16 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               : tx.note || tx.counterparty || 'Giao dịch'}
           </div>
           <div className="tx-sub">
-            {showWalletStrip && (
-              <span
-                className="wallet-badge-pill"
-                style={{
-                  background: wBg,
-                  color: wInk,
-                  border: `1.5px solid ${wVis.accent}`,
-                }}
-              >
-                {wVis.icon} {tx.account_name}
-              </span>
-            )}
+            <span
+              className="wallet-badge-pill"
+              style={{
+                background: wBg,
+                color: wInk,
+                border: `1.5px solid ${wVis.accent}`,
+              }}
+            >
+              {wVis.icon} {tx.account_name}
+            </span>
             <span>
               {isCcRestore
                 ? 'Khôi phục HM • 0đ Thu'
@@ -603,9 +575,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 color: isCcRestore ? 'var(--info-ink)' : 'var(--ink-tertiary)',
               }}
             >
-              {isCcRestore
-                ? 'Hạn mức · ✎'
-                : `${showDateInTime ? formatDayGroupLabel(toLocalDateKey(tx.occurred_at)).split('•')[1]?.trim() || '' : formatTimeHHMM(tx.occurred_at)} · ✎`}
+              {isCcRestore ? 'Hạn mức · ✎' : `${formatTimeHHMM(tx.occurred_at)} · ✎`}
             </div>
           )}
         </div>
@@ -880,60 +850,52 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           </div>
         )}
 
-        {/* 6. Cách 3: View Mode Switch (Gom theo Ví ⇄ Theo Ngày), Wallet Filter & Feed */}
+        {/* 6. Tab 1 - Cách 1: Color-coded Wallet Filter + Left Color Strip + Wallet Badges by Date */}
         <section style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-          <div className="view-mode-switch" role="tablist" aria-label="Chế độ xem lịch sử">
+          {/* Color-coded Wallet Filter Strip + 1-tap Wallet Color Customizer */}
+          <div className="feed-filter-bar" aria-label="Lọc theo ví">
             <button
-              id="home-view-by-wallet-btn"
               type="button"
-              className={`view-mode-btn ${txViewMode === 'BY_WALLET' ? 'active' : ''}`}
-              onClick={() => setTxViewMode('BY_WALLET')}
+              className={`feed-filter-pill ${walletFilterId === 'ALL' ? 'active' : ''}`}
+              onClick={() => setWalletFilterId('ALL')}
             >
-              🏦 Gom theo từng Ví
+              Tất cả ({wsAccounts.length} ví)
             </button>
+            {wsAccounts.map((acc) => {
+              const vis = getWalletVisual(acc.kind, acc.name, acc.id, acc.color);
+              const active = walletFilterId === acc.id;
+              const wBg = isDark ? vis.bgDark : vis.bgLight;
+              const wInk = isDark ? vis.inkDark : vis.inkLight;
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  className="feed-filter-pill"
+                  style={{
+                    background: active ? vis.accent : wBg,
+                    color: active ? '#ffffff' : wInk,
+                    borderColor: vis.accent,
+                  }}
+                  onClick={() => setWalletFilterId(active ? 'ALL' : acc.id)}
+                >
+                  {vis.icon} {acc.name}
+                </button>
+              );
+            })}
             <button
-              id="home-view-by-date-btn"
+              id="open-wallet-colors-btn"
               type="button"
-              className={`view-mode-btn ${txViewMode === 'BY_DATE' ? 'active' : ''}`}
-              onClick={() => setTxViewMode('BY_DATE')}
+              className="feed-filter-pill"
+              style={{
+                background: 'var(--brand-highlight)',
+                color: 'var(--brand-highlight-ink)',
+                borderColor: 'var(--frame-border)',
+              }}
+              onClick={() => setActiveSheet('WALLETS')}
             >
-              📅 Xem theo Ngày
+              🎨 Đổi màu ví
             </button>
           </div>
-
-          {/* Color-coded Wallet Filter Strip */}
-          {wsAccounts.length > 1 && (
-            <div className="feed-filter-bar" aria-label="Lọc theo ví">
-              <button
-                type="button"
-                className={`feed-filter-pill ${walletFilterId === 'ALL' ? 'active' : ''}`}
-                onClick={() => setWalletFilterId('ALL')}
-              >
-                Tất cả ({wsAccounts.length} ví)
-              </button>
-              {wsAccounts.map((acc) => {
-                const vis = getWalletVisual(acc.kind, acc.name, acc.id);
-                const active = walletFilterId === acc.id;
-                const wBg = isDark ? vis.bgDark : vis.bgLight;
-                const wInk = isDark ? vis.inkDark : vis.inkLight;
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    className="feed-filter-pill"
-                    style={{
-                      background: active ? vis.accent : wBg,
-                      color: active ? '#ffffff' : wInk,
-                      borderColor: vis.accent,
-                    }}
-                    onClick={() => setWalletFilterId(active ? 'ALL' : acc.id)}
-                  >
-                    {vis.icon} {acc.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {/* Type Filter Pills */}
           <div className="feed-filter-bar">
@@ -1082,56 +1044,6 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 </button>
               )}
             </div>
-          ) : txViewMode === 'BY_WALLET' ? (
-            groupedByWallet.map((wGroup) => {
-              const vis = getWalletVisual(wGroup.accountKind, wGroup.accountName, wGroup.accountId);
-              const wBg = isDark ? vis.bgDark : vis.bgLight;
-              const wInk = isDark ? vis.inkDark : vis.inkLight;
-              return (
-                <div
-                  key={wGroup.accountId}
-                  className="wallet-group-card"
-                  style={{ borderColor: vis.accent }}
-                >
-                  <div
-                    className="wallet-group-header"
-                    style={{ background: wBg, borderBottomColor: vis.accent }}
-                  >
-                    <span className="wallet-group-title" style={{ color: wInk }}>
-                      <span>{vis.icon}</span>
-                      <span>{wGroup.accountName}</span>
-                      <span
-                        style={{
-                          fontSize: 'calc(11px * var(--zoom-factor))',
-                          opacity: 0.85,
-                          fontWeight: 700,
-                        }}
-                      >
-                        ({wGroup.items.length})
-                      </span>
-                    </span>
-                    <span className="num" style={{ fontSize: 'var(--fs-sub)', fontWeight: 900 }}>
-                      {wGroup.incomeVnd > 0 && (
-                        <span style={{ color: 'var(--brand-teal)', marginRight: 6 }}>
-                          +{formatVnd(wGroup.incomeVnd)}
-                        </span>
-                      )}
-                      {wGroup.expenseVnd > 0 && (
-                        <span style={{ color: 'var(--brand-orange)' }}>
-                          -{formatVnd(wGroup.expenseVnd)}
-                        </span>
-                      )}
-                      {wGroup.incomeVnd === 0 && wGroup.expenseVnd === 0 && (
-                        <span style={{ color: wInk }}>0đ Thu/Chi</span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="tx-list">
-                    {wGroup.items.map((tx) => renderTxRow(tx, false, true))}
-                  </div>
-                </div>
-              );
-            })
           ) : (
             groupedTransactions.map((group) => (
               <div key={group.dateKey} className="tx-day-group">
@@ -1163,7 +1075,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
 
                 <div className="tx-day-card">
                   <div className="tx-list">
-                    {group.items.map((tx) => renderTxRow(tx, true, false))}
+                    {group.items.map((tx) => renderTxRow(tx))}
                   </div>
                 </div>
               </div>
@@ -1518,8 +1430,9 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                           setNewAccName('');
                           setNewAccBalance('');
                           setNewAccHint('');
+                          setNewAccColor('');
                         }}
-                        style={{ color: 'var(--brand-orange)', fontWeight: 700, fontSize: 12.5 }}
+                        style={{ color: 'var(--brand-orange)', fontWeight: 800, fontSize: 'var(--fs-sub)' }}
                       >
                         + Thêm ví
                       </button>
@@ -1557,6 +1470,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                             name: editAccName.trim() || editingAccount.name,
                             balanceVnd: finalBalance,
                             accountNumberHint: editAccHint.trim() || null,
+                            color: editAccColor || null,
                             ...(editingAccount.kind === 'CREDIT' && Number.isFinite(limitNum)
                               ? { creditLimitVnd: limitNum }
                               : {}),
@@ -1564,14 +1478,14 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         });
                         setEditingAccount(null);
                         await onRefresh();
-                        onNotify(`Đã cập nhật số dư "${editAccName.trim() || editingAccount.name}"!`);
+                        onNotify(`Đã cập nhật ví "${editAccName.trim() || editingAccount.name}"!`);
                       } catch (err) {
                         onNotify(err instanceof Error ? err.message : 'Lỗi cập nhật ví.');
                       }
                     }}
                   >
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>
-                      Sửa ví: {editingAccount.name}
+                    <div style={{ fontSize: 'var(--fs-sub)', fontWeight: 800 }}>
+                      Sửa ví &amp; màu nhận diện: {editingAccount.name}
                     </div>
                     <div>
                       <label className="field-label">Tên ví / Ngân hàng</label>
@@ -1583,6 +1497,77 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         required
                       />
                     </div>
+
+                    {/* Per-Wallet Custom Color Picker */}
+                    {(() => {
+                      const previewVis = getWalletVisual(
+                        editingAccount.kind,
+                        editAccName || editingAccount.name,
+                        editingAccount.id,
+                        editAccColor || null
+                      );
+                      const pBg = isDark ? previewVis.bgDark : previewVis.bgLight;
+                      const pInk = isDark ? previewVis.inkDark : previewVis.inkLight;
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <label className="field-label" style={{ marginBottom: 0 }}>
+                              🎨 Màu nhận diện ví này
+                            </label>
+                            <span
+                              className="wallet-badge-pill"
+                              style={{
+                                background: pBg,
+                                color: pInk,
+                                border: `1.5px solid ${previewVis.accent}`,
+                              }}
+                            >
+                              {previewVis.icon} {editAccName || editingAccount.name}
+                            </span>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                            {WALLET_COLOR_PRESETS.map((p) => {
+                              const picked = (editAccColor || previewVis.presetId) === p.id;
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => setEditAccColor(p.id)}
+                                  style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '7px 3px',
+                                    borderRadius: 10,
+                                    background: picked ? (isDark ? p.bgDark : p.bgLight) : 'var(--bg-subtle)',
+                                    border: picked ? `2px solid ${p.accent}` : '1.5px solid var(--hairline)',
+                                    fontSize: 11,
+                                    fontWeight: picked ? 900 : 700,
+                                    color: picked ? (isDark ? p.inkDark : p.inkLight) : 'var(--ink-secondary)',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: 22,
+                                      height: 22,
+                                      borderRadius: '50%',
+                                      background: p.accent,
+                                      border: '2px solid var(--bg-surface)',
+                                      boxShadow: `0 0 0 1.5px ${p.accent}`,
+                                    }}
+                                  />
+                                  <span style={{ lineHeight: 1.1, textAlign: 'center' }}>
+                                    {p.label.split(' ')[0]}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div>
                       <label className="field-label">
                         {editingAccount.kind === 'CREDIT'
@@ -1630,7 +1615,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         Quay lại
                       </button>
                       <button id="save-wallet-balance-btn" type="submit" className="primary-btn">
-                        Lưu số dư
+                        Lưu thay đổi
                       </button>
                     </div>
                     {wsAccounts.length > 1 && (
@@ -1657,7 +1642,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                           }
                         }}
                       >
-                        🗑️ Xóa ví "{editingAccount.name}"
+                        🗑️ Xóa ví &ldquo;{editingAccount.name}&rdquo;
                       </button>
                     )}
                   </form>
@@ -1677,6 +1662,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                             kind: newAccKind,
                             accountNumberHint: newAccHint.trim() || undefined,
                             balanceVnd: finalBalance,
+                            color: newAccColor || undefined,
                           }),
                         });
                         setAddingAccount(false);
@@ -1687,7 +1673,9 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       }
                     }}
                   >
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>+ Thêm Ví / Ngân hàng / Thẻ mới</div>
+                    <div style={{ fontSize: 'var(--fs-sub)', fontWeight: 800 }}>
+                      + Thêm Ví / Ngân hàng / Thẻ mới
+                    </div>
                     <select
                       className="select-input"
                       value={newAccKind}
@@ -1706,6 +1694,51 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       onChange={(e) => setNewAccName(e.target.value)}
                       required
                     />
+
+                    {/* Custom Color Picker when Adding Wallet */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <label className="field-label" style={{ marginBottom: 0 }}>
+                        🎨 Chọn màu nhận diện cho ví mới
+                      </label>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                        {WALLET_COLOR_PRESETS.map((p) => {
+                          const picked = newAccColor === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setNewAccColor(picked ? '' : p.id)}
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '6px 3px',
+                                borderRadius: 10,
+                                background: picked ? (isDark ? p.bgDark : p.bgLight) : 'var(--bg-subtle)',
+                                border: picked ? `2px solid ${p.accent}` : '1.5px solid var(--hairline)',
+                                fontSize: 11,
+                                fontWeight: picked ? 900 : 700,
+                                color: picked ? (isDark ? p.inkDark : p.inkLight) : 'var(--ink-secondary)',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: '50%',
+                                  background: p.accent,
+                                  border: '2px solid var(--bg-surface)',
+                                  boxShadow: `0 0 0 1.5px ${p.accent}`,
+                                }}
+                              />
+                              <span style={{ lineHeight: 1.1 }}>{p.label.split(' ')[0]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <MoneyInput
                       placeholder={
                         newAccKind === 'CREDIT'
@@ -1739,57 +1772,77 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   </form>
                 ) : (
                   <div className="tx-list">
-                    {wsAccounts.map((a) => (
-                      <div key={a.id} className="tx-item">
-                        <div className="tx-main">
-                          <div className="tx-title">
-                            {a.name} {a.account_number_hint ? `(*${a.account_number_hint})` : ''}
+                    {wsAccounts.map((a) => {
+                      const vis = getWalletVisual(a.kind, a.name, a.id, a.color);
+                      const wBg = isDark ? vis.bgDark : vis.bgLight;
+                      const wInk = isDark ? vis.inkDark : vis.inkLight;
+                      return (
+                        <div key={a.id} className="tx-item with-wallet-strip">
+                          <div className="wallet-left-strip" style={{ background: vis.accent }} />
+                          <div
+                            className="tx-avatar"
+                            style={{ background: wBg, borderColor: vis.accent }}
+                          >
+                            {vis.icon}
                           </div>
-                          <div className="tx-sub">
-                            {a.kind === 'CREDIT'
-                              ? `Thẻ tín dụng • Hạn mức ${formatVnd(a.credit_limit_vnd ?? 30000000)}`
-                              : a.kind === 'EWALLET'
-                                ? 'Ví điện tử'
-                                : a.kind === 'CASH'
-                                  ? 'Tiền mặt'
-                                  : 'Ngân hàng'}
+                          <div className="tx-main">
+                            <div className="tx-title">
+                              {a.name} {a.account_number_hint ? `(*${a.account_number_hint})` : ''}
+                            </div>
+                            <div className="tx-sub">
+                              <span
+                                className="wallet-badge-pill"
+                                style={{
+                                  background: wBg,
+                                  color: wInk,
+                                  border: `1.5px solid ${vis.accent}`,
+                                }}
+                              >
+                                {vis.kindLabel}
+                              </span>
+                              {a.kind === 'CREDIT' && (
+                                <span>HM {formatVnd(a.credit_limit_vnd ?? 30000000)}</span>
+                              )}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <strong
+                              className="num"
+                              style={{
+                                fontSize: 'var(--fs-sub)',
+                                color:
+                                  a.kind === 'CREDIT' && a.balance_vnd < 0
+                                    ? 'var(--brand-orange)'
+                                    : undefined,
+                              }}
+                            >
+                              {a.kind === 'CREDIT'
+                                ? a.balance_vnd < 0
+                                  ? `Nợ ${formatVnd(-a.balance_vnd)}`
+                                  : '0đ nợ'
+                                : formatVnd(a.balance_vnd)}
+                            </strong>
+                            <button
+                              type="button"
+                              className="secondary-btn"
+                              style={{ minHeight: 34, padding: '4px 9px' }}
+                              onClick={() => {
+                                setEditingAccount(a);
+                                setEditAccName(a.name);
+                                setEditAccBalance(
+                                  String(a.kind === 'CREDIT' ? Math.max(0, -a.balance_vnd) : a.balance_vnd)
+                                );
+                                setEditAccHint(a.account_number_hint ?? '');
+                                setEditAccLimit(String(a.credit_limit_vnd ?? 30000000));
+                                setEditAccColor(a.color ?? vis.presetId);
+                              }}
+                            >
+                              🎨 Sửa
+                            </button>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <strong
-                            className="num"
-                            style={{
-                              fontSize: 13.5,
-                              color:
-                                a.kind === 'CREDIT' && a.balance_vnd < 0
-                                  ? 'var(--brand-orange)'
-                                  : undefined,
-                            }}
-                          >
-                            {a.kind === 'CREDIT'
-                              ? a.balance_vnd < 0
-                                ? `Nợ ${formatVnd(-a.balance_vnd)}`
-                                : '0đ nợ'
-                              : formatVnd(a.balance_vnd)}
-                          </strong>
-                          <button
-                            type="button"
-                            className="tx-badge reimb"
-                            onClick={() => {
-                              setEditingAccount(a);
-                              setEditAccName(a.name);
-                              setEditAccBalance(
-                                String(a.kind === 'CREDIT' ? Math.max(0, -a.balance_vnd) : a.balance_vnd)
-                              );
-                              setEditAccHint(a.account_number_hint ?? '');
-                              setEditAccLimit(String(a.credit_limit_vnd ?? 30000000));
-                            }}
-                          >
-                            Sửa
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

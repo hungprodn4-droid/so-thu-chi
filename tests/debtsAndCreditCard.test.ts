@@ -1040,7 +1040,7 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     await request(app)
       .patch(`/api/finance/accounts/${bankAcc.id}`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ name: 'MB Bank', balanceVnd: 5_000_000, accountNumberHint: '9612' });
+      .send({ name: 'MB Bank', balanceVnd: 5_000_000, accountNumberHint: '9612', color: 'orange' });
 
     const repayWh = await request(app)
       .post(`/api/webhooks/ingest?key=${encodeURIComponent(webhookKey)}`)
@@ -1055,10 +1055,10 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     const afterRepayInit = await request(app)
       .get(`/api/finance/init?workspaceId=${wsId}`)
       .set('Authorization', `Bearer ${token}`);
-    // MB Bank deducted -175,000 -> 4,825,000
-    expect(
-      afterRepayInit.body.accounts.find((a: { id: string }) => a.id === bankAcc.id).balance_vnd
-    ).toBe(4_825_000);
+    // MB Bank deducted -175,000 -> 4,825,000 & custom color persisted
+    const updatedBank = afterRepayInit.body.accounts.find((a: { id: string }) => a.id === bankAcc.id);
+    expect(updatedBank.balance_vnd).toBe(4_825_000);
+    expect(updatedBank.color).toBe('orange');
     // Credit Card debt restored back to 0 (limit +175,000!)
     expect(
       afterRepayInit.body.accounts.find((a: { id: string }) => a.id === ccAcc.id).balance_vnd

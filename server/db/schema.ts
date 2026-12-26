@@ -228,6 +228,9 @@ export function initializeSchema(db: DbInstance): void {
   if (!colNames.has('due_day')) {
     db.exec('ALTER TABLE accounts ADD COLUMN due_day INTEGER');
   }
+  if (!colNames.has('color')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN color TEXT');
+  }
 
   // Safe migration for historical balance snapshot after each transaction
   const txCols = db.prepare('PRAGMA table_info(transactions)').all() as Array<{ name: string }>;

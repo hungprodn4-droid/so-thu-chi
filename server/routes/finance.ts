@@ -48,7 +48,7 @@ financeRouter.get('/init', (req: AuthedRequest, res) => {
 
   const accounts = db
     .prepare(
-      'SELECT id, workspace_id, name, kind, institution_id, account_number_hint, balance_vnd, credit_limit_vnd, statement_day, due_day FROM accounts WHERE user_id = ? ORDER BY created_at ASC'
+      'SELECT id, workspace_id, name, kind, institution_id, account_number_hint, balance_vnd, credit_limit_vnd, statement_day, due_day, color FROM accounts WHERE user_id = ? ORDER BY created_at ASC'
     )
     .all(userId);
 
@@ -87,6 +87,7 @@ financeRouter.get('/init', (req: AuthedRequest, res) => {
              t.*,
              a.name as account_name,
              a.kind as account_kind,
+             a.color as account_color,
              c.name as category_name,
              c.slug as category_slug,
              c.icon as category_icon,
@@ -141,7 +142,7 @@ financeRouter.get('/bootstrap', (req: AuthedRequest, res) => {
 
   const accounts = db
     .prepare(
-      'SELECT id, workspace_id, name, kind, institution_id, account_number_hint, balance_vnd, credit_limit_vnd, statement_day, due_day FROM accounts WHERE user_id = ? ORDER BY created_at ASC'
+      'SELECT id, workspace_id, name, kind, institution_id, account_number_hint, balance_vnd, credit_limit_vnd, statement_day, due_day, color FROM accounts WHERE user_id = ? ORDER BY created_at ASC'
     )
     .all(userId);
 
@@ -277,6 +278,7 @@ financeRouter.post('/accounts', (req: AuthedRequest, res) => {
     creditLimitVnd,
     statementDay,
     dueDay,
+    color,
   } = req.body as {
     workspaceId?: string;
     name?: string;
@@ -287,6 +289,7 @@ financeRouter.post('/accounts', (req: AuthedRequest, res) => {
     creditLimitVnd?: number;
     statementDay?: number | null;
     dueDay?: number | null;
+    color?: string | null;
   };
 
   if (!workspaceId || !name?.trim()) {
@@ -307,8 +310,8 @@ financeRouter.post('/accounts', (req: AuthedRequest, res) => {
   db.prepare(
     `INSERT INTO accounts (
       id, user_id, workspace_id, name, kind, institution_id, account_number_hint,
-      balance_vnd, credit_limit_vnd, statement_day, due_day, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      balance_vnd, credit_limit_vnd, statement_day, due_day, color, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     req.user!.id,
@@ -321,6 +324,7 @@ financeRouter.post('/accounts', (req: AuthedRequest, res) => {
     Math.max(0, Math.round(creditLimitVnd ?? (resolvedKind === 'CREDIT' ? 30000000 : 0))),
     statementDay ?? (resolvedKind === 'CREDIT' ? 20 : null),
     dueDay ?? (resolvedKind === 'CREDIT' ? 5 : null),
+    color?.trim() || null,
     new Date().toISOString()
   );
 
@@ -331,7 +335,7 @@ financeRouter.post('/accounts', (req: AuthedRequest, res) => {
 financeRouter.patch('/accounts/:id', (req: AuthedRequest, res) => {
   const db = getDb();
   const accId = String(req.params.id);
-  const { name, balanceVnd, accountNumberHint, creditLimitVnd, statementDay, dueDay } =
+  const { name, balanceVnd, accountNumberHint, creditLimitVnd, statementDay, dueDay, color } =
     req.body as {
       name?: string;
       balanceVnd?: number;
@@ -339,6 +343,7 @@ financeRouter.patch('/accounts/:id', (req: AuthedRequest, res) => {
       creditLimitVnd?: number;
       statementDay?: number | null;
       dueDay?: number | null;
+      color?: string | null;
     };
 
   const acc = db
@@ -385,6 +390,13 @@ financeRouter.patch('/accounts/:id', (req: AuthedRequest, res) => {
   if (dueDay !== undefined) {
     db.prepare('UPDATE accounts SET due_day = ? WHERE id = ? AND user_id = ?').run(
       dueDay,
+      accId,
+      req.user!.id
+    );
+  }
+  if (color !== undefined) {
+    db.prepare('UPDATE accounts SET color = ? WHERE id = ? AND user_id = ?').run(
+      color ? color.trim() : null,
       accId,
       req.user!.id
     );

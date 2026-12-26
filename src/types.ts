@@ -35,6 +35,7 @@ export interface Account {
   credit_limit_vnd?: number;
   statement_day?: number | null;
   due_day?: number | null;
+  color?: string | null;
 }
 
 export interface DebtItem {
@@ -94,6 +95,7 @@ export interface TransactionItem {
   account_id: string;
   account_name: string;
   account_kind: string;
+  account_color?: string | null;
   category_id: string | null;
   category_name: string | null;
   category_slug: string | null;

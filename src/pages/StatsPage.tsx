@@ -623,7 +623,14 @@ export const StatsPage: React.FC<StatsPageProps> = ({
               <div className="tx-list">
                 {visibleTxs.map((tx) => {
                   const isDarkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
-                  const wVis = getWalletVisual(tx.account_kind, tx.account_name, tx.account_id);
+                  const customColor =
+                    tx.account_color ?? accounts.find((a) => a.id === tx.account_id)?.color ?? null;
+                  const wVis = getWalletVisual(
+                    tx.account_kind,
+                    tx.account_name,
+                    tx.account_id,
+                    customColor
+                  );
                   const wBg = isDarkTheme ? wVis.bgDark : wVis.bgLight;
                   const wInk = isDarkTheme ? wVis.inkDark : wVis.inkLight;
                   const isCcRestore = isCreditLimitRestoreTx(tx);

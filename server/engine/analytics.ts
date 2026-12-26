@@ -217,6 +217,7 @@ export function computeMonthlyStatsAndCalendar(
          t.*,
          a.name as account_name,
          a.kind as account_kind,
+         a.color as account_color,
          c.name as category_name,
          c.slug as category_slug,
          c.icon as category_icon,
