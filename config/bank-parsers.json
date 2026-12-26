@@ -252,25 +252,25 @@
       "patterns": [
         {
           "name": "MB & VN Credit Card Pipe / Colon Format",
-          "regex": "(?:Thẻ|The|Số thẻ|So the|Thông tin thẻ|Thong tin the)\\s*(?:(?:tín dụng|tin dung|Visa|Mastercard|JCB|MB|Quốc tế|Quoc te)\\s*)*(?<account>[\\d*xX.]{4,24})?[^\\n]*?(?:\\||:|vừa)?\\s*(?:GD|Giao dịch(?:\\s*gần nhất)?|Giao dich(?:\\s*gan nhat)?|Số tiền(?:\\s*GD)?|So tien(?:\\s*GD)?|Chi tiêu|Chi tieu|Thanh toán|Thanh toan)[:\\s]*(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:.*?(?:ND|Nội dung|Noi dung|tại|tai|ở|at)[:\\s]+(?<note>[^|\\n]+))?",
+          "regex": "(?:Thẻ|The|Số thẻ|So the|Thông tin thẻ|Thong tin the)\\s*(?:(?:tín dụng|tin dung|Visa|Mastercard|JCB|MB|Quốc tế|Quoc te)\\s+){0,4}(?<account>[\\d*xX.]{4,24})?[^\\n]{0,80}?(?:\\||:|vừa)?\\s*(?:GD|Giao dịch(?:\\s*gần nhất)?|Giao dich(?:\\s*gan nhat)?|Số tiền(?:\\s*GD)?|So tien(?:\\s*GD)?|Chi tiêu|Chi tieu|Thanh toán|Thanh toan)[:\\s]*(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:[^\\n]{0,120}?(?:ND|Nội dung|Noi dung|tại|tai|ở|at)[:\\s]+(?<note>[^|\\n]{1,120}))?",
           "flags": "is",
           "defaultDirection": "EXPENSE"
         },
         {
           "name": "VN Credit Card Reversed Order (Giao dịch thẻ *1815: -75,000 VND)",
-          "regex": "(?:Giao dịch|Giao dich|Chi tiêu|Chi tieu|Thanh toán|Thanh toan|Thông báo)\\s*(?:bằng\\s*)?(?:thẻ|the)\\s*(?:(?:tín dụng|tin dung|Visa|Mastercard|JCB|MB|Quốc tế|Quoc te)\\s*)*(?<account>[\\d*xX.]{4,24})?[^\\d+-]{0,40}?(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:.*?(?:tại|tai|ND|Nội dung|Noi dung|at)[:\\s]+(?<note>[^|\\n]+))?",
+          "regex": "(?:Giao dịch|Giao dich|Chi tiêu|Chi tieu|Thanh toán|Thanh toan|Thông báo)\\s*(?:bằng\\s*)?(?:thẻ|the)\\s*(?:(?:tín dụng|tin dung|Visa|Mastercard|JCB|MB|Quốc tế|Quoc te)\\s+){0,4}(?<account>[\\d*xX.]{4,24})?[^\\d+-]{0,40}?(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:[^\\n]{0,120}?(?:tại|tai|ND|Nội dung|Noi dung|at)[:\\s]+(?<note>[^|\\n]{1,120}))?",
           "flags": "is",
           "defaultDirection": "EXPENSE"
         },
         {
           "name": "VN Credit Card Swipe / Online Spend",
-          "regex": "(?:Thẻ\\s*(?:tín dụng)?|The\\s*(?:tin dung)?|Credit\\s*Card|Visa|Mastercard|JCB)\\s*(?:[A-Za-z]*\\s*)*(?<account>[\\d*xX.]{4,24})?.*?(?:chi tiêu|chi tieu|thanh toán|thanh toan|GD|giao dịch|giao dich|mua hàng|mua hang|trừ|tru|số tiền|so tien)[:\\s]*(?:tại\\s*(?<counterparty>[^\\d.,]+?)\\s*)?(?:số tiền\\s*)?(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:\\s*(?:tại|tai|ở|at)\\s*(?<note>[^.,|\\n]+))?",
+          "regex": "(?:Thẻ(?:\\s*tín dụng)?|The(?:\\s*tin dung)?|Credit\\s*Card|Visa|Mastercard|JCB)\\s*(?:[A-Za-z]+\\s+){0,4}(?<account>[\\d*xX.]{4,24})?[\\s\\S]{0,80}?(?:chi tiêu|chi tieu|thanh toán|thanh toan|GD|giao dịch|giao dich|mua hàng|mua hang|trừ|tru|số tiền|so tien)[:\\s]*(?:tại\\s*(?<counterparty>[^\\d.,\\n]{1,60}?)\\s*)?(?:số tiền\\s*)?(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:\\s*(?:tại|tai|ở|at)\\s*(?<note>[^.,|\\n]{1,120}))?",
           "flags": "is",
           "defaultDirection": "EXPENSE"
         },
         {
           "name": "VN Credit Card Amount-First Spend",
-          "regex": "(?:Thẻ\\s*(?:tín dụng)?|The\\s*(?:tin dung)?|Visa|Mastercard|JCB)\\s*(?:[A-Za-z]*\\s*)*(?<account>[\\d*xX.]{4,24})?[^\\d+-]*?(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:\\s*(?:tại|tai|at)\\s*(?<counterparty>[^.,|\\n]+))?",
+          "regex": "(?:Thẻ(?:\\s*tín dụng)?|The(?:\\s*tin dung)?|Visa|Mastercard|JCB)\\s*(?:[A-Za-z]+\\s+){0,4}(?<account>[\\d*xX.]{4,24})?[^\\d+-]{0,60}?(?<sign>[+-])?\\s*(?<amount>[\\d.,]+)\\s*(?:VND|VNĐ|đ)(?:\\s*(?:tại|tai|at)\\s*(?<counterparty>[^.,|\\n]{1,80}))?",
           "flags": "is",
           "defaultDirection": "EXPENSE"
         }

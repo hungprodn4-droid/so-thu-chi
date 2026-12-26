@@ -218,10 +218,11 @@ export function parseBankNotification(
   const rawText = (input.text ?? '').trim();
   if (!rawText) return null;
 
-  const combinedText =
+  const mergedText =
     input.title && !rawText.toLowerCase().includes(input.title.toLowerCase())
       ? `${input.title.trim()}: ${rawText}`
       : rawText;
+  const combinedText = mergedText.length > 2500 ? mergedText.slice(0, 2500) : mergedText;
 
   const config = getActiveParserConfig();
   const pkgLower = (input.packageName ?? '').trim().toLowerCase();

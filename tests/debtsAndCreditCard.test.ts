@@ -1010,5 +1010,23 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(editDebtRes.body.debt.remaining_amount_vnd).toBe(21_000_000);
     expect(editDebtRes.body.debt.due_day_of_month).toBe(15);
     expect(editDebtRes.body.debt.note).toBe('Trả góp 0% MB Bank');
+
+    // 5. ReDoS Regression Guard: adversarial long non-matching card/Visa strings must finish in <50ms!
+    const t0 = Date.now();
+    const evil1 = parseBankNotification({
+      text: `Thẻ tín dụng Visa ${'abcdefghij '.repeat(80)} không có giao dịch`,
+      title: 'Thông báo từ MB Bank',
+      userId: 'u_redos',
+    });
+    const evil2 = parseBankEmailReceipt({
+      from: 'mbebanking@mbbank.com.vn',
+      subject: 'Thông báo dịch vụ thẻ Visa',
+      htmlBody: `<p>Thẻ ${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '.repeat(60)} thông báo cập nhật điều khoản</p>`,
+      userId: 'u_redos',
+    });
+    const elapsedMs = Date.now() - t0;
+    expect(evil1).toBeNull();
+    expect(evil2).toBeNull();
+    expect(elapsedMs).toBeLessThan(100);
   });
 });

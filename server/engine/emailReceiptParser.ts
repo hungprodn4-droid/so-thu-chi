@@ -60,7 +60,8 @@ function stripTagsInline(fragment: string): string {
  * nested <p>/<div>/<span> inside <td>, and numeric HTML entities (&#7889;).
  */
 export function htmlToCleanText(html: string): string {
-  let working = html
+  const safeHtml = html.length > 120_000 ? html.slice(0, 120_000) : html;
+  let working = safeHtml
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ');
 

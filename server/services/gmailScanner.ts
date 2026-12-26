@@ -240,8 +240,14 @@ export async function scanGmailReceipts(params: {
         // Phase 2: Download and parse only matching bank/receipt emails (cap at 350 newest)
         const toParseUids = candidateUids.slice(-350);
         if (toParseUids.length > 0) {
+          let parsedCounter = 0;
           for await (const msg of client.fetch(toParseUids, { source: true, uid: true }, { uid: true })) {
             if (!msg.source) continue;
+            // Yield event loop every 4 emails so /api/health never times out on Render's shared CPU
+            parsedCounter += 1;
+            if (parsedCounter % 4 === 0) {
+              await new Promise<void>((resolve) => setImmediate(resolve));
+            }
             const parsed = await simpleParser(msg.source);
             const fromText = parsed.from?.text ?? '';
             const subject = parsed.subject ?? '';
