@@ -1117,4 +1117,118 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
       .set('Authorization', `Bearer ${token}`);
     expect(delRuleRes.status).toBe(200);
   });
+
+  it('selectively clears transactions by chosen accounts (preserving Credit Card txs) and imports MB Bank CSV statements cleanly under Method A', async () => {
+    const app = createApp();
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .send({
+        email: 'csv-and-selective-delete@test.local',
+        password: 'password123',
+        displayName: 'CSV User',
+        withSampleData: false,
+      });
+    const token = reg.body.token as string;
+    const init = await request(app)
+      .get('/api/finance/init')
+      .set('Authorization', `Bearer ${token}`);
+    const wsId = init.body.activeWorkspaceId as string;
+    const bankAcc = (init.body.accounts as Array<{ id: string; kind: string }>).find(
+      (a) => a.kind === 'BANK'
+    )!;
+    const ccAcc = (init.body.accounts as Array<{ id: string; kind: string }>).find(
+      (a) => a.kind === 'CREDIT'
+    )!;
+
+    // Seed 1 bank expense + 1 credit card expense
+    await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: bankAcc.id,
+        type: 'EXPENSE',
+        amountVnd: 50_000,
+        note: 'Old Bank Expense',
+      });
+    await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: ccAcc.id,
+        type: 'EXPENSE',
+        amountVnd: 120_000,
+        note: 'Preserved Credit Card Expense',
+      });
+
+    // 1. Selectively delete ONLY Bank transactions (preserve Credit Card!)
+    const clearBankRes = await request(app)
+      .post('/api/finance/transactions/clear-all')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        scope: 'ACCOUNTS',
+        accountIds: [bankAcc.id],
+        resetBalancesToZero: false,
+      });
+    expect(clearBankRes.status).toBe(200);
+    expect(clearBankRes.body.deletedTransactions).toBe(1);
+
+    const afterClear = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(afterClear.body.recentTransactions).toHaveLength(1);
+    expect(afterClear.body.recentTransactions[0].account_id).toBe(ccAcc.id);
+    expect(afterClear.body.recentTransactions[0].note).toBe('Preserved Credit Card Expense');
+
+    // 2. Import MB Bank CSV with credit-card statement payment, self-transfer, instant double-charge reversal, real expense & real income
+    const sampleCsv = [
+      'Tên khách hàng/ Customer name: NGUYEN MANH HUNG,,,,,,,Tài khoản/ Account No: 0905569612,,',
+      'Ngày giao dịch,Ngày hạch toán,Số bút toán,Phát sinh nợ,Phát sinh có,Số dư lũy kế,Nội dung,Đơn vị thụ hưởng/ Đơn vị chuyển,Tài khoản,Ngân hàng đối tác',
+      '02/12/2026 11:17:29,02/12/2026,FT001,,"1,000,000","1,500,000",MB 0905569612 NGUYEN VAN BINH chuyen tien,NGUYEN VAN BINH,2015206,AGRIBANK',
+      '03/12/2026 20:22:21,03/12/2026,FT002,"25,522",,"1,474,478",MBCT 1F1CBJ,CTCP TM BACH HOA XANH,BHX1226,VIB',
+      '03/12/2026 20:22:30,03/12/2026,FT002,,"25,522","1,500,000",MBCT 1F1CBJ,CTCP TM BACH HOA XANH,BHX1226,VIB',
+      '16/12/2026 10:17:19,16/12/2026,FT003,"400,000",,"1,100,000",Thanh toan sao ke the tin dung,,VND1139,MB',
+      '16/12/2026 10:18:44,16/12/2026,FT004,"100,000",,"1,000,000",NGUYEN MANH HUNG chuyen tien,NGUYEN MANH HUNG,1000103,TPBANK',
+      '24/12/2026 11:51:06,24/12/2026,FT005,"80,000",,"920,000",com trua,TRAN THI BICH LIEN,770460,VIETCOMBANK',
+    ].join('\n');
+
+    const impRes = await request(app)
+      .post('/api/finance/import-statement-csv')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        accountId: bankAcc.id,
+        csvText: sampleCsv,
+        treatSelfTransfersAsTransfer: true,
+        syncClosingBalance: true,
+      });
+    expect(impRes.status).toBe(201);
+    expect(impRes.body.result.importedCount).toBe(6);
+    expect(impRes.body.result.incomeCount).toBe(1);
+    expect(impRes.body.result.expenseCount).toBe(1);
+    expect(impRes.body.result.creditCardPaymentCount).toBe(1);
+    expect(impRes.body.result.selfTransferCount).toBe(1);
+    expect(impRes.body.result.instantRefundPairCount).toBe(1);
+    expect(impRes.body.result.closingBalanceVnd).toBe(920_000);
+
+    // Re-importing the exact same CSV skips 100% duplicates!
+    const impDup = await request(app)
+      .post('/api/finance/import-statement-csv')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ accountId: bankAcc.id, csvText: sampleCsv });
+    expect(impDup.status).toBe(201);
+    expect(impDup.body.result.importedCount).toBe(0);
+    expect(impDup.body.result.skippedDuplicateCount).toBe(6);
+
+    // Verify Bank balance synced to 920,000 and Credit Card expense untouched
+    const finalInit = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(
+      finalInit.body.accounts.find((a: { id: string }) => a.id === bankAcc.id).balance_vnd
+    ).toBe(920_000);
+    // 1 preserved CC tx (120,000) + 1 imported real expense (80,000) = 200,000 (NOT inflated by 400k CC payment, 100k self-transfer, or 25.5k reversal!)
+    expect(finalInit.body.summary.spentMonthNetVnd).toBe(200_000);
+    expect(finalInit.body.summary.extraIncomeMonthVnd).toBe(1_000_000);
+  });
 });

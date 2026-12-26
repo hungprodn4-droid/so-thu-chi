@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Copy,
   Download,
+  FileSpreadsheet,
   LogOut,
   Moon,
   PieChart,
@@ -30,12 +31,15 @@ import {
   type UiStyle,
   type UiZoomPercent,
 } from '../lib/theme.ts';
-import type { UserProfile } from '../types.ts';
+import { getWalletVisual } from '../lib/walletStyles.ts';
+import type { Account, UserProfile, Workspace } from '../types.ts';
 
 interface ConnectAndSimulatorPageProps {
   user: UserProfile;
   activeWorkspaceId?: string;
   activeWorkspaceName?: string;
+  accounts?: Account[];
+  workspaces?: Workspace[];
   theme?: ThemeMode;
   uiStyle?: UiStyle;
   brandColor?: BrandColor;
@@ -55,6 +59,8 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   user,
   activeWorkspaceId,
   activeWorkspaceName,
+  accounts = [],
+  workspaces = [],
   theme = 'light',
   uiStyle = 'crisp',
   brandColor = 'gold',
@@ -75,12 +81,22 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   const [pairingCode, setPairingCode] = useState<string | null>(user.telegramLinkCode);
   const [simRunning, setSimRunning] = useState(false);
 
-  // Clear All Transactions confirmation modal state
+  // Flexible Delete Transactions modal state (ACCOUNTS checkbox selection, WORKSPACE, or ALL)
   const [showClearModal, setShowClearModal] = useState(false);
-  const [clearScope, setClearScope] = useState<'ALL' | 'WORKSPACE'>('ALL');
+  const [clearScope, setClearScope] = useState<'ACCOUNTS' | 'WORKSPACE' | 'ALL'>('ACCOUNTS');
+  const [clearSelectedAccountIds, setClearSelectedAccountIds] = useState<string[]>([]);
   const [clearResetBalances, setClearResetBalances] = useState(false);
   const [clearConfirmText, setClearConfirmText] = useState('');
   const [clearingAll, setClearingAll] = useState(false);
+
+  // MB Bank CSV Statement Importer modal state
+  const [showCsvModal, setShowCsvModal] = useState(false);
+  const [csvAccountId, setCsvAccountId] = useState('');
+  const [csvFileName, setCsvFileName] = useState('');
+  const [csvRawText, setCsvRawText] = useState('');
+  const [csvSelfAsTransfer, setCsvSelfAsTransfer] = useState(true);
+  const [csvSyncBalance, setCsvSyncBalance] = useState(true);
+  const [importingCsv, setImportingCsv] = useState(false);
 
   // Remote Bank Parser tester state
   const [parserVersion, setParserVersion] = useState('');
@@ -266,13 +282,17 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
 
   const handleClearAllTransactions = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (clearScope === 'ACCOUNTS' && clearSelectedAccountIds.length === 0) {
+      onNotify('Vui lòng tích chọn ít nhất 1 ví hoặc thẻ cần xóa giao dịch.');
+      return;
+    }
     const norm = clearConfirmText
       .trim()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toUpperCase();
     if (norm !== 'XOA') {
-      onNotify('Vui lòng gõ chữ XOA vào ô xác nhận để xóa hết giao dịch.');
+      onNotify('Vui lòng gõ chữ XOA vào ô xác nhận để xóa giao dịch.');
       return;
     }
 
@@ -281,11 +301,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
       const res = await apiFetch<{
         deletedTransactions: number;
         resetBalancesToZero: boolean;
+        accountNames?: string[];
       }>('/api/finance/transactions/clear-all', {
         method: 'POST',
         body: JSON.stringify({
           scope: clearScope,
           workspaceId: clearScope === 'WORKSPACE' ? activeWorkspaceId : undefined,
+          accountIds: clearScope === 'ACCOUNTS' ? clearSelectedAccountIds : undefined,
           resetBalancesToZero: clearResetBalances,
         }),
       });
@@ -293,15 +315,66 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
       setClearConfirmText('');
       setClearResetBalances(false);
       await onRefreshFinance();
+      const targetDesc =
+        clearScope === 'ACCOUNTS' && res.accountNames?.length
+          ? ` từ ${res.accountNames.join(', ')}`
+          : '';
       onNotify(
         res.resetBalancesToZero
-          ? `Đã xóa sạch ${res.deletedTransactions} giao dịch và đặt số dư ví về 0đ!`
-          : `Đã xóa sạch ${res.deletedTransactions} giao dịch (giữ nguyên số dư ví)!`
+          ? `Đã xóa ${res.deletedTransactions} giao dịch${targetDesc} và đặt số dư về 0đ!`
+          : `Đã xóa ${res.deletedTransactions} giao dịch${targetDesc} (giữ nguyên số dư)!`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể xóa dữ liệu giao dịch.');
     } finally {
       setClearingAll(false);
+    }
+  };
+
+  const handleImportCsvStatement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!csvAccountId) {
+      onNotify('Vui lòng chọn ví ngân hàng để nạp sao kê.');
+      return;
+    }
+    if (!csvRawText.trim()) {
+      onNotify('Vui lòng chọn file sao kê MB Bank (.csv).');
+      return;
+    }
+    setImportingCsv(true);
+    try {
+      const res = await apiFetch<{
+        result: {
+          importedCount: number;
+          skippedDuplicateCount: number;
+          expenseCount: number;
+          incomeCount: number;
+          transferCount: number;
+        };
+      }>('/api/finance/import-statement-csv', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: csvAccountId,
+          csvText: csvRawText,
+          treatSelfTransfersAsTransfer: csvSelfAsTransfer,
+          syncClosingBalance: csvSyncBalance,
+        }),
+      });
+      setShowCsvModal(false);
+      setCsvRawText('');
+      setCsvFileName('');
+      await onRefreshFinance();
+      onNotify(
+        `Đã nạp ${res.result.importedCount} giao dịch (${res.result.expenseCount} chi, ${res.result.incomeCount} thu, ${res.result.transferCount} chuyển ví${
+          res.result.skippedDuplicateCount > 0
+            ? `, bỏ qua ${res.result.skippedDuplicateCount} trùng`
+            : ''
+        })!`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể nhập file sao kê CSV.');
+    } finally {
+      setImportingCsv(false);
     }
   };
 
@@ -622,7 +695,7 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           </button>
         </div>
 
-        {/* Clear All Transactions Danger Row */}
+        {/* MB Bank Statement CSV Importer Row */}
         <div
           style={{
             borderTop: '1px solid var(--hairline)',
@@ -634,11 +707,57 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           }}
         >
           <div>
-            <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--coral-700)' }}>
-              🗑️ Xóa hết dữ liệu giao dịch
+            <div style={{ fontWeight: 800, fontSize: 'var(--fs-sub)', color: 'var(--brand-teal)' }}>
+              📄 Nhập sao kê MB Bank (.csv)
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
-              Làm sạch lịch sử thu chi (giữ nguyên ví, danh mục &amp; cài đặt).
+            <div style={{ fontSize: 'calc(11.5px * var(--zoom-factor))', color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Tự tách trả sao kê thẻ, tự chuyển ví nội bộ, chống trùng &amp; khớp số dư lịch sử.
+            </div>
+          </div>
+          <button
+            id="open-import-csv-btn"
+            type="button"
+            className="secondary-btn"
+            style={{
+              flexShrink: 0,
+              color: 'var(--brand-teal)',
+              borderColor: 'var(--brand-teal)',
+            }}
+            onClick={() => {
+              const firstBank =
+                accounts.find((a) => a.workspace_id === activeWorkspaceId && a.kind === 'BANK') ??
+                accounts.find((a) => a.kind === 'BANK') ??
+                accounts[0];
+              setCsvAccountId(firstBank?.id ?? '');
+              setCsvRawText('');
+              setCsvFileName('');
+              setCsvSelfAsTransfer(true);
+              setCsvSyncBalance(true);
+              setShowCsvModal(true);
+            }}
+          >
+            <FileSpreadsheet size={15} />
+            Nhập CSV
+          </button>
+        </div>
+
+        {/* Flexible Delete Transactions Danger Row */}
+        <div
+          style={{
+            borderTop: '1px solid var(--hairline)',
+            paddingTop: 10,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 'var(--fs-sub)', color: 'var(--coral-700)' }}>
+              🗑️ Xóa dữ liệu giao dịch (Tùy chọn Ví / Thẻ)
+            </div>
+            <div style={{ fontSize: 'calc(11.5px * var(--zoom-factor))', color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Tích chọn xóa riêng từng ví/thẻ, trừ thẻ tín dụng, hoặc xóa tất cả.
             </div>
           </div>
           <button
@@ -651,14 +770,17 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
               borderColor: 'var(--coral-700)',
             }}
             onClick={() => {
-              setClearScope('ALL');
+              setClearScope(accounts.length > 0 ? 'ACCOUNTS' : 'ALL');
+              setClearSelectedAccountIds(
+                accounts.filter((a) => a.kind !== 'CREDIT').map((a) => a.id)
+              );
               setClearResetBalances(false);
               setClearConfirmText('');
               setShowClearModal(true);
             }}
           >
-            <Trash2 size={14} />
-            Xóa hết
+            <Trash2 size={15} />
+            Xóa GD
           </button>
         </div>
       </section>
@@ -989,13 +1111,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
         </button>
       </section>
 
-      {/* 2-Step Confirmation Modal: Clear All Transactions */}
+      {/* Flexible Multi-Option Delete Transactions Modal */}
       {showClearModal && (
         <div className="modal-backdrop" onClick={() => !clearingAll && setShowClearModal(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <form className="form-stack" onSubmit={handleClearAllTransactions}>
               <div className="section-heading">
-                <span style={{ color: 'var(--coral-700)' }}>🗑️ Xóa hết dữ liệu giao dịch</span>
+                <span style={{ color: 'var(--coral-700)' }}>🗑️ Xóa dữ liệu giao dịch</span>
                 <button
                   type="button"
                   disabled={clearingAll}
@@ -1006,49 +1128,174 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
               </div>
 
               <div className="danger-callout">
-                <strong>Lưu ý:</strong> Thao tác này không thể hoàn tác. Bạn nên bấm{' '}
-                <strong>Sao lưu</strong> trước nếu cần giữ lại lịch sử cũ. Các Ví, Danh mục và Cài
-                đặt của bạn vẫn được giữ nguyên.
+                <strong>Lưu ý:</strong> Thao tác này không thể hoàn tác. Nên bấm{' '}
+                <strong>Sao lưu</strong> trước nếu cần giữ lịch sử cũ. Ví, Danh mục &amp; Cài đặt
+                vẫn được giữ nguyên.
               </div>
 
               <div>
-                <label className="field-label">Phạm vi xóa</label>
-                <div style={{ display: 'grid', gridTemplateColumns: activeWorkspaceId ? '1fr 1fr' : '1fr', gap: 8 }}>
+                <label className="field-label">Chọn phạm vi xóa</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   <button
                     type="button"
-                    className={clearScope === 'ALL' ? 'primary-btn' : 'secondary-btn'}
+                    className={clearScope === 'ACCOUNTS' ? 'primary-btn' : 'secondary-btn'}
                     style={{
-                      height: 36,
+                      minHeight: 38,
+                      padding: '4px 6px',
                       fontSize: 12.5,
-                      ...(clearScope === 'ALL' ? { background: 'var(--coral-700)' } : {}),
+                      ...(clearScope === 'ACCOUNTS'
+                        ? { background: 'var(--coral-700)', color: '#ffffff' }
+                        : {}),
                     }}
-                    onClick={() => setClearScope('ALL')}
+                    onClick={() => setClearScope('ACCOUNTS')}
                   >
-                    Tất cả các sổ
+                    Tích chọn Ví
                   </button>
                   {activeWorkspaceId && (
                     <button
                       type="button"
                       className={clearScope === 'WORKSPACE' ? 'primary-btn' : 'secondary-btn'}
                       style={{
-                        height: 36,
+                        minHeight: 38,
+                        padding: '4px 6px',
                         fontSize: 12.5,
-                        ...(clearScope === 'WORKSPACE' ? { background: 'var(--coral-700)' } : {}),
+                        ...(clearScope === 'WORKSPACE'
+                          ? { background: 'var(--coral-700)', color: '#ffffff' }
+                          : {}),
                       }}
                       onClick={() => setClearScope('WORKSPACE')}
                     >
-                      Chỉ sổ: {activeWorkspaceName || 'Hiện tại'}
+                      Sổ hiện tại
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className={clearScope === 'ALL' ? 'primary-btn' : 'secondary-btn'}
+                    style={{
+                      minHeight: 38,
+                      padding: '4px 6px',
+                      fontSize: 12.5,
+                      ...(clearScope === 'ALL'
+                        ? { background: 'var(--coral-700)', color: '#ffffff' }
+                        : {}),
+                    }}
+                    onClick={() => setClearScope('ALL')}
+                  >
+                    Xóa tất cả
+                  </button>
                 </div>
               </div>
+
+              {/* Per-Wallet / Card Checkbox Picker with 3 Quick-Select Buttons */}
+              {clearScope === 'ACCOUNTS' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="quick-chip"
+                      onClick={() => setClearSelectedAccountIds(accounts.map((a) => a.id))}
+                    >
+                      Chọn tất cả ({accounts.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="quick-chip"
+                      onClick={() =>
+                        setClearSelectedAccountIds(
+                          accounts.filter((a) => a.kind === 'CREDIT').map((a) => a.id)
+                        )
+                      }
+                    >
+                      💳 Chỉ Thẻ tín dụng
+                    </button>
+                    <button
+                      type="button"
+                      className="quick-chip selected"
+                      onClick={() =>
+                        setClearSelectedAccountIds(
+                          accounts.filter((a) => a.kind !== 'CREDIT').map((a) => a.id)
+                        )
+                      }
+                    >
+                      🛡️ Tất cả TRỪ Thẻ TD
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      maxHeight: 200,
+                      overflowY: 'auto',
+                      paddingRight: 2,
+                    }}
+                  >
+                    {accounts.map((acc) => {
+                      const checked = clearSelectedAccountIds.includes(acc.id);
+                      const vis = getWalletVisual(acc.kind, acc.name, acc.id, acc.color);
+                      const isDark = theme === 'dark';
+                      const wsName =
+                        workspaces.find((w) => w.id === acc.workspace_id)?.name ?? '';
+                      return (
+                        <label
+                          key={acc.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '8px 10px',
+                            borderRadius: 11,
+                            background: checked
+                              ? isDark
+                                ? vis.bgDark
+                                : vis.bgLight
+                              : 'var(--bg-subtle)',
+                            border: checked
+                              ? `1.5px solid ${vis.accent}`
+                              : '1.5px solid var(--hairline)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setClearSelectedAccountIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, acc.id]
+                                  : prev.filter((id) => id !== acc.id)
+                              );
+                            }}
+                          />
+                          <span style={{ fontSize: 17 }}>{vis.icon}</span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: 'var(--fs-sub)' }}>
+                              {acc.name}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 'calc(11px * var(--zoom-factor))',
+                                color: 'var(--ink-secondary)',
+                              }}
+                            >
+                              {vis.kindLabel}
+                              {wsName ? ` • Sổ ${wsName}` : ''}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <label
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  fontSize: 12.5,
+                  fontSize: 'var(--fs-sub)',
                   color: 'var(--ink-primary)',
                   background: 'var(--bg-subtle)',
                   padding: '9px 10px',
@@ -1061,12 +1308,15 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
                   checked={clearResetBalances}
                   onChange={(e) => setClearResetBalances(e.target.checked)}
                 />
-                <span>Đồng thời đặt số dư các ví về 0đ (bỏ chọn để giữ nguyên số dư hiện tại)</span>
+                <span>
+                  Đồng thời đặt số dư các ví {clearScope === 'ACCOUNTS' ? 'đã tích chọn' : ''} về
+                  0đ (bỏ chọn để giữ nguyên số dư hiện tại)
+                </span>
               </label>
 
               <div>
                 <label className="field-label" htmlFor="clear-confirm-input">
-                  Gõ chữ <strong>XOA</strong> để xác nhận xóa:
+                  Gõ chữ <strong>XOA</strong> để xác nhận:
                 </label>
                 <input
                   id="clear-confirm-input"
@@ -1092,10 +1342,148 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
                   id="confirm-clear-all-tx-btn"
                   type="submit"
                   className="primary-btn"
-                  disabled={clearingAll}
-                  style={{ background: 'var(--coral-700)' }}
+                  disabled={
+                    clearingAll ||
+                    (clearScope === 'ACCOUNTS' && clearSelectedAccountIds.length === 0)
+                  }
+                  style={{ background: 'var(--coral-700)', color: '#ffffff' }}
                 >
-                  {clearingAll ? 'Đang xóa...' : 'Xác nhận xóa hết'}
+                  {clearingAll
+                    ? 'Đang xóa...'
+                    : clearScope === 'ACCOUNTS'
+                      ? `Xóa GD của ${clearSelectedAccountIds.length} ví`
+                      : clearScope === 'WORKSPACE'
+                        ? `Xóa sổ ${activeWorkspaceName || 'này'}`
+                        : 'Xác nhận xóa tất cả'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MB Bank Statement CSV Importer Modal */}
+      {showCsvModal && (
+        <div className="modal-backdrop" onClick={() => !importingCsv && setShowCsvModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <form className="form-stack" onSubmit={handleImportCsvStatement}>
+              <div className="section-heading">
+                <span>📄 Nhập sao kê MB Bank (.csv)</span>
+                <button
+                  type="button"
+                  disabled={importingCsv}
+                  onClick={() => setShowCsvModal(false)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="info-callout">
+                Tải file <strong>Sao kê tài khoản (.csv)</strong> xuất từ MB Bank. Hệ thống tự lọc
+                trả sao kê thẻ (0đ chi trùng), tự chuyển khoản nội bộ, chống trùng lặp và lưu đúng
+                số dư lịch sử từng dòng.
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="csv-target-wallet">
+                  Ví nhận dữ liệu sao kê
+                </label>
+                <select
+                  id="csv-target-wallet"
+                  className="select-input"
+                  value={csvAccountId}
+                  onChange={(e) => setCsvAccountId(e.target.value)}
+                  required
+                >
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.kind === 'CREDIT' ? 'Thẻ TD' : a.kind})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="csv-file-input">
+                  Chọn file CSV sao kê MB Bank
+                </label>
+                <input
+                  id="csv-file-input"
+                  className="text-input"
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setCsvFileName(file.name);
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      setCsvRawText(String(reader.result ?? ''));
+                    };
+                    reader.readAsText(file, 'utf-8');
+                  }}
+                />
+                {csvFileName && (
+                  <div style={{ fontSize: 12, color: 'var(--brand-teal)', marginTop: 4, fontWeight: 700 }}>
+                    ✓ Đã đọc file: {csvFileName} ({csvRawText.split('\n').length} dòng)
+                  </div>
+                )}
+              </div>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 'var(--fs-sub)',
+                  background: 'var(--bg-subtle)',
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={csvSelfAsTransfer}
+                  onChange={(e) => setCsvSelfAsTransfer(e.target.checked)}
+                />
+                <span>Xếp giao dịch tự chuyển cùng tên sang Chuyển ví (0đ Thu/Chi)</span>
+              </label>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 'var(--fs-sub)',
+                  background: 'var(--bg-subtle)',
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={csvSyncBalance}
+                  onChange={(e) => setCsvSyncBalance(e.target.checked)}
+                />
+                <span>Tự cập nhật số dư ví theo Số dư cuối kỳ trong sao kê</span>
+              </label>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 8 }}>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={importingCsv}
+                  onClick={() => setShowCsvModal(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  id="confirm-import-csv-btn"
+                  type="submit"
+                  className="primary-btn"
+                  disabled={importingCsv || !csvRawText.trim()}
+                >
+                  {importingCsv ? 'Đang nạp...' : 'Nạp sao kê ngay'}
                 </button>
               </div>
             </form>

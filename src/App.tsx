@@ -402,6 +402,8 @@ export const App: React.FC = () => {
             user={user}
             activeWorkspaceId={activeWorkspace?.id}
             activeWorkspaceName={activeWorkspace?.name}
+            accounts={accounts}
+            workspaces={workspaces}
             theme={theme}
             uiStyle={uiStyle}
             brandColor={brandColor}

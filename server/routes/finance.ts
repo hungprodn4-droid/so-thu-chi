@@ -15,6 +15,7 @@ import {
 import { parseBankNotification } from '../engine/bankParser.ts';
 import { learnPersonalAutoRule } from '../engine/categorizer.ts';
 import { computeSafeToSpendDashboard } from '../engine/proactiveControl.ts';
+import { importMbBankStatementToAccount } from '../engine/statementCsvParser.ts';
 import { parseVietnameseExpenseText } from '../engine/vietnameseNlp.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import type { AuthedRequest } from '../middleware/auth.ts';
@@ -837,15 +838,80 @@ financeRouter.post('/transactions', (req: AuthedRequest, res) => {
   }
 });
 
-// Clear ALL transactions (either across all workspaces or a single workspace), with optional balance reset
+// Clear transactions with 3 flexible scopes:
+// - ACCOUNTS: selectively delete transactions from checked wallets/cards (e.g. only Credit Cards, or all EXCEPT Credit Cards!)
+// - WORKSPACE: delete transactions in a single workspace
+// - ALL: delete all transactions across every workspace
 financeRouter.post('/transactions/clear-all', (req: AuthedRequest, res) => {
   const db = getDb();
   const userId = req.user!.id;
-  const { scope = 'ALL', workspaceId, resetBalancesToZero = false } = req.body as {
-    scope?: 'ALL' | 'WORKSPACE';
+  const {
+    scope = 'ALL',
+    workspaceId,
+    accountIds,
+    resetBalancesToZero = false,
+  } = req.body as {
+    scope?: 'ALL' | 'WORKSPACE' | 'ACCOUNTS';
     workspaceId?: string;
+    accountIds?: string[];
     resetBalancesToZero?: boolean;
   };
+
+  if (scope === 'ACCOUNTS') {
+    const cleanIds = Array.isArray(accountIds)
+      ? Array.from(new Set(accountIds.map((id) => String(id).trim()).filter(Boolean)))
+      : [];
+    if (cleanIds.length === 0) {
+      res.status(400).json({ error: 'Vui lòng tích chọn ít nhất 1 ví hoặc thẻ cần xóa giao dịch.' });
+      return;
+    }
+
+    const placeholders = cleanIds.map(() => '?').join(', ');
+    const ownedAccounts = db
+      .prepare(`SELECT id, name FROM accounts WHERE user_id = ? AND id IN (${placeholders})`)
+      .all(userId, ...cleanIds) as Array<{ id: string; name: string }>;
+
+    if (ownedAccounts.length === 0) {
+      res.status(404).json({ error: 'Không tìm thấy ví/thẻ hợp lệ để xóa.' });
+      return;
+    }
+
+    const ownedIds = ownedAccounts.map((a) => a.id);
+    const ownedPh = ownedIds.map(() => '?').join(', ');
+
+    let deletedTransactions = 0;
+    db.transaction(() => {
+      db.prepare(
+        `DELETE FROM reimbursement_links
+         WHERE user_id = ?
+           AND (
+             expense_tx_id IN (SELECT id FROM transactions WHERE user_id = ? AND account_id IN (${ownedPh}))
+             OR refund_tx_id IN (SELECT id FROM transactions WHERE user_id = ? AND account_id IN (${ownedPh}))
+           )`
+      ).run(userId, userId, ...ownedIds, userId, ...ownedIds);
+
+      const delRes = db
+        .prepare(`DELETE FROM transactions WHERE user_id = ? AND account_id IN (${ownedPh})`)
+        .run(userId, ...ownedIds);
+      deletedTransactions = delRes.changes;
+
+      if (resetBalancesToZero) {
+        db.prepare(`UPDATE accounts SET balance_vnd = 0 WHERE user_id = ? AND id IN (${ownedPh})`).run(
+          userId,
+          ...ownedIds
+        );
+      }
+    })();
+
+    res.json({
+      ok: true,
+      scope: 'ACCOUNTS',
+      accountNames: ownedAccounts.map((a) => a.name),
+      deletedTransactions,
+      resetBalancesToZero: Boolean(resetBalancesToZero),
+    });
+    return;
+  }
 
   if (scope === 'WORKSPACE') {
     if (!workspaceId) {
@@ -911,6 +977,43 @@ financeRouter.post('/transactions/clear-all', (req: AuthedRequest, res) => {
     deletedTransactions,
     resetBalancesToZero: Boolean(resetBalancesToZero),
   });
+});
+
+// Import MB Bank Statement CSV directly into a chosen wallet (deduplicated, smart anti-double-counting!)
+financeRouter.post('/import-statement-csv', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+  const {
+    accountId,
+    csvText,
+    treatSelfTransfersAsTransfer = true,
+    syncClosingBalance = true,
+  } = req.body as {
+    accountId?: string;
+    csvText?: string;
+    treatSelfTransfersAsTransfer?: boolean;
+    syncClosingBalance?: boolean;
+  };
+
+  if (!accountId || !csvText || csvText.trim().length < 20) {
+    res.status(400).json({ error: 'Vui lòng chọn ví đích và tải file sao kê (.csv) hợp lệ.' });
+    return;
+  }
+
+  try {
+    const result = importMbBankStatementToAccount(db, {
+      userId,
+      accountId,
+      csvText,
+      treatSelfTransfersAsTransfer,
+      syncClosingBalance,
+    });
+    res.status(201).json({ ok: true, result });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Không thể nhập file sao kê CSV.',
+    });
+  }
 });
 
 // Direct Wallet-to-Wallet Transfer (Chuyển ví: deducts source wallet, credits destination wallet, 0đ expense/income!)
