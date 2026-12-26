@@ -346,13 +346,21 @@ export function parseBankEmailReceipt(input: {
       'thoi gian',
     ]);
     const merchantRaw = extractFieldValue(combinedText, [
+      'ten don vi chap nhan the',
       'don vi chap nhan the',
       'dia diem giao dich',
       'dia diem',
       'merchant',
       'tai',
     ]);
-    const noteRaw = extractFieldValue(combinedText, ['noi dung giao dich', 'noi dung']);
+    const noteRaw = extractFieldValue(combinedText, [
+      'noi dung giao dich',
+      'noi dung',
+      'chi tiet giao dich',
+      'thong tin giao dich',
+      'dien giai',
+      'mo ta',
+    ]);
 
     // Fallback: inline signed/unsigned VND amount in card email if table label varied
     const fallbackAmountRaw =
@@ -377,12 +385,22 @@ export function parseBankEmailReceipt(input: {
           ? parseVietnamDateTimeToIso(dateRaw, input.emailDateIso)
           : input.emailDateIso ?? new Date().toISOString();
 
-        const merchantMatch = noteRaw?.match(/(?:tại|tai|at)\s+(.+)$/i);
-        const counterparty = merchantRaw?.trim() || merchantMatch?.[1]?.trim() || undefined;
+        const inlineMerchantMatch =
+          (noteRaw ?? combinedText).match(/(?:\btại\b|\btai\b|\bat\b)\s+([^\n|.;]{2,80})/i);
+        const counterparty = merchantRaw?.trim() || inlineMerchantMatch?.[1]?.trim() || undefined;
         const cardBankPrefix = isMbEmail ? 'Thẻ tín dụng MB' : 'Thẻ tín dụng';
-        const cleanNote =
-          noteRaw?.trim() ||
-          (counterparty ? `Quẹt thẻ tại ${counterparty}` : `${cardBankPrefix}${accountHint ? ` *${accountHint}` : ''}`);
+
+        let cleanNote = noteRaw?.trim() || '';
+        if (cleanNote && counterparty && !cleanNote.toLowerCase().includes(counterparty.toLowerCase())) {
+          cleanNote = `${cleanNote} (${counterparty})`;
+        }
+        if (!cleanNote) {
+          cleanNote = counterparty
+            ? isIncome
+              ? `Hoàn/Nạp thẻ từ ${counterparty}`
+              : `Chi tiêu tại ${counterparty}`
+            : `${cardBankPrefix}${accountHint ? ` *${accountHint}` : ''}`;
+        }
 
         const dedupAnchor = input.messageId
           ? `msg:${input.messageId}`

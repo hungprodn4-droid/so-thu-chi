@@ -786,7 +786,11 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                           ? `-${formatVnd(tx.net_amount_vnd)}`
                           : tx.type === 'INCOME'
                             ? `+${formatVnd(tx.net_amount_vnd)}`
-                            : formatVnd(tx.amount_vnd)}
+                            : tx.note && /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note)
+                              ? `+${formatVnd(tx.amount_vnd)}`
+                              : tx.note && /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note)
+                                ? `-${formatVnd(tx.amount_vnd)}`
+                                : formatVnd(tx.amount_vnd)}
                       </div>
                       {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
                         <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
@@ -904,7 +908,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                       <div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginBottom: 3 }}>
-                          Từ ví (Nguồn):
+                          Từ ví (Khoản trừ):
                         </div>
                         <select
                           className="select-input"
@@ -920,7 +924,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       </div>
                       <div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginBottom: 3 }}>
-                          Sang ví (Nhận):
+                          Sang ví / Thẻ (Khoản cộng):
                         </div>
                         <select
                           className="select-input"
@@ -931,12 +935,27 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                             .filter((a) => a.id !== manualAccId)
                             .map((a) => (
                               <option key={a.id} value={a.id}>
-                                {a.name}
+                                {a.kind === 'CREDIT' ? `💳 ${a.name}` : a.name}
                               </option>
                             ))}
                         </select>
                       </div>
                     </div>
+                    {accounts.find((a) => a.id === manualToAccId)?.kind === 'CREDIT' && (
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: '#1E40AF',
+                          background: '#EFF6FF',
+                          border: '1px solid #BFDBFE',
+                          borderRadius: 8,
+                          padding: '7px 10px',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        💳 <strong>Nạp / Trả Thẻ tín dụng:</strong> Trừ số dư ở tài khoản nguồn và <strong>cộng lại hạn mức</strong> cho thẻ tín dụng (không tính trùng vào chi tiêu).
+                      </div>
+                    )}
                     <input
                       className="text-input"
                       type="text"

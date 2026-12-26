@@ -223,13 +223,57 @@ export function ingestAndCleanTransaction(
   let netAmountVnd = input.direction === 'TRANSFER' ? 0 : Math.round(input.amountVnd);
   let transferPairId: string | null = null;
   let pairedWithId: string | null = null;
+  let finalNote = input.note;
+  const mirrorRef: { tx: Record<string, unknown> | null } = { tx: null };
+
+  const resolvedAccMeta = db
+    .prepare('SELECT id, kind, name FROM accounts WHERE id = ? AND user_id = ?')
+    .get(resolved.accountId, input.userId) as { id: string; kind: string; name: string } | undefined;
+
+  const normSignal = `${input.note ?? ''} ${input.counterparty ?? ''} ${input.rawSourceText ?? ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+  const isCardRepaymentCue =
+    /(?:thanh\s*toan\s*(?:du\s*no\s*|sao\s*ke\s*)?the|tra\s*(?:no|sao\s*ke)\s*the|nop\s*tien\s*(?:vao\s*)?the|nap\s*(?:tien\s*)?(?:vao\s*)?the\s*(?:tin\s*dung)?|thanh\s*toan\s*du\s*no\s*the|tra\s*the\s*tin\s*dung|credit\s*card\s*payment)/i.test(
+      normSignal
+    );
 
   const runAtomic = db.transaction(() => {
-    // 3. Anti-Double Counting: Check for matching opposite-direction internal transfer leg within ±15 minutes!
+    const txMs = new Date(occurredAt).getTime();
+    const roundedAmt = Math.round(input.amountVnd);
+
+    // 3a. If a Credit Card repayment credit (+X) arrives AFTER we already auto-created a mirror TRANSFER leg on that CREDIT account, skip duplicate!
+    if (resolvedAccMeta?.kind === 'CREDIT' && input.direction === 'INCOME' && isCardRepaymentCue) {
+      const twoHrMin = new Date(txMs - 2 * 60 * 60 * 1000).toISOString();
+      const twoHrMax = new Date(txMs + 2 * 60 * 60 * 1000).toISOString();
+      const existingTransferOnCard = db
+        .prepare(
+          `SELECT * FROM transactions
+           WHERE user_id = ?
+             AND account_id = ?
+             AND type = 'TRANSFER'
+             AND amount_vnd = ?
+             AND occurred_at >= ?
+             AND occurred_at <= ?
+           LIMIT 1`
+        )
+        .get(input.userId, resolved.accountId, roundedAmt, twoHrMin, twoHrMax) as
+        | Record<string, unknown>
+        | undefined;
+      if (existingTransferOnCard) {
+        mirrorRef.tx = existingTransferOnCard;
+        return;
+      }
+    }
+
+    // 3b. Anti-Double Counting: Check for matching opposite-direction internal transfer leg within ±15 minutes (or ±2 hours for card repayments)!
     if (input.direction === 'EXPENSE' || input.direction === 'INCOME') {
       const oppositeType = input.direction === 'EXPENSE' ? 'INCOME' : 'EXPENSE';
-      const txMs = new Date(occurredAt).getTime();
-      const windowMs = TRANSFER_PAIR_WINDOW_MINUTES * 60 * 1000;
+      const windowMs =
+        (isCardRepaymentCue ? 120 : TRANSFER_PAIR_WINDOW_MINUTES) * 60 * 1000;
       const minIso = new Date(txMs - windowMs).toISOString();
       const maxIso = new Date(txMs + windowMs).toISOString();
 
@@ -258,7 +302,7 @@ export function ingestAndCleanTransaction(
           input.userId,
           resolved.accountId,
           oppositeType,
-          Math.round(input.amountVnd),
+          roundedAmt,
           minIso,
           maxIso,
           occurredAt
@@ -287,6 +331,54 @@ export function ingestAndCleanTransaction(
       }
     }
 
+    // 3c. Single-sided Bank -> Credit Card top-up / statement payment:
+    // Deducts Bank account (-X) AND automatically restores Credit Card limit (+X) as a paired TRANSFER (0đ expense/income!)
+    let autoCreatedCreditLeg: { id: string; workspace_id: string; name: string } | null = null;
+    if (
+      !transferPairId &&
+      isCardRepaymentCue &&
+      input.direction === 'EXPENSE' &&
+      resolvedAccMeta &&
+      resolvedAccMeta.kind !== 'CREDIT'
+    ) {
+      const targetCredit = db
+        .prepare(
+          `SELECT id, workspace_id, name FROM accounts
+           WHERE user_id = ? AND kind = 'CREDIT'
+           ORDER BY CASE WHEN workspace_id = ? THEN 0 ELSE 1 END, created_at ASC
+           LIMIT 1`
+        )
+        .get(input.userId, resolved.workspaceId) as
+        | { id: string; workspace_id: string; name: string }
+        | undefined;
+
+      if (targetCredit) {
+        transferPairId = generateId('ccpay');
+        finalType = 'TRANSFER';
+        netAmountVnd = 0;
+        categoryId = null;
+        confidence = 0.99;
+        reviewStatus = 'CONFIRMED';
+        finalNote = `Trả/Nạp thẻ ${targetCredit.name}${input.note ? `: ${input.note}` : ''}`.slice(0, 160);
+        autoCreatedCreditLeg = targetCredit;
+      }
+    } else if (
+      !transferPairId &&
+      isCardRepaymentCue &&
+      input.direction === 'INCOME' &&
+      resolvedAccMeta?.kind === 'CREDIT'
+    ) {
+      // Single-sided Credit Card repayment credit (+X): still restores card limit (+X) without inflating monthly Income!
+      finalType = 'TRANSFER';
+      netAmountVnd = 0;
+      categoryId = null;
+      confidence = 0.99;
+      reviewStatus = 'CONFIRMED';
+      if (!/^Cộng hạn mức/i.test(finalNote)) {
+        finalNote = `Cộng hạn mức thẻ: ${finalNote}`.slice(0, 160);
+      }
+    }
+
     // 4. Insert the transaction
     db.prepare(
       `INSERT INTO transactions (
@@ -302,11 +394,11 @@ export function ingestAndCleanTransaction(
       resolved.accountId,
       categoryId,
       finalType,
-      Math.round(input.amountVnd),
+      roundedAmt,
       netAmountVnd,
       input.counterparty ?? null,
       input.counterpartyAccount ?? null,
-      input.note,
+      finalNote,
       input.rawSourceText ?? null,
       input.source,
       confidence,
@@ -338,10 +430,7 @@ export function ingestAndCleanTransaction(
           input.userId
         );
       } else if (input.direction !== 'TRANSFER') {
-        const delta =
-          input.direction === 'INCOME'
-            ? Math.round(input.amountVnd)
-            : -Math.round(input.amountVnd);
+        const delta = input.direction === 'INCOME' ? roundedAmt : -roundedAmt;
         db.prepare(
           'UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ? AND user_id = ?'
         ).run(delta, resolved.accountId, input.userId);
@@ -368,9 +457,58 @@ export function ingestAndCleanTransaction(
         );
       }
     }
+
+    // 5b. If auto-paired Bank -> Credit Card repayment, also credit (+X) the Credit Card limit & insert its mirror TRANSFER leg!
+    if (autoCreatedCreditLeg && transferPairId) {
+      let ccBalanceAfter: number | null = null;
+      if (!input.skipBalanceUpdate) {
+        db.prepare('UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ? AND user_id = ?').run(
+          roundedAmt,
+          autoCreatedCreditLeg.id,
+          input.userId
+        );
+        const updatedCc = db
+          .prepare('SELECT balance_vnd FROM accounts WHERE id = ?')
+          .get(autoCreatedCreditLeg.id) as { balance_vnd: number } | undefined;
+        if (updatedCc) ccBalanceAfter = updatedCc.balance_vnd;
+      }
+      const mirrorId = generateId('tx');
+      pairedWithId = mirrorId;
+      db.prepare(
+        `INSERT INTO transactions (
+          id, user_id, workspace_id, account_id, category_id, type,
+          amount_vnd, net_amount_vnd, counterparty, counterparty_account, note,
+          raw_source_text, source, confidence, review_status, transfer_pair_id,
+          is_reimbursable, expected_self_share_vnd, balance_after_vnd, occurred_at, dedup_hash, created_at
+        ) VALUES (?, ?, ?, ?, NULL, 'TRANSFER', ?, 0, ?, NULL, ?, NULL, ?, 0.99, 'CONFIRMED', ?, 0, NULL, ?, ?, NULL, ?)`
+      ).run(
+        mirrorId,
+        input.userId,
+        autoCreatedCreditLeg.workspace_id,
+        autoCreatedCreditLeg.id,
+        roundedAmt,
+        resolvedAccMeta?.name ?? 'Ngân hàng',
+        `Cộng hạn mức thẻ từ ${resolvedAccMeta?.name ?? 'Ngân hàng'}`,
+        input.source,
+        transferPairId,
+        ccBalanceAfter,
+        occurredAt,
+        nowIso
+      );
+    }
   });
 
   runAtomic();
+
+  if (mirrorRef.tx) {
+    return {
+      duplicate: true,
+      pairedAsTransfer: true,
+      pairedWithTransactionId: String(mirrorRef.tx.id),
+      suggestedReimbursableExpenseId: null,
+      transaction: mirrorRef.tx,
+    };
+  }
 
   // 6. Check if an incoming payment looks like a friend's reimbursement for a recent open group expense
   let suggestedReimbursableExpenseId: string | null = null;

@@ -382,7 +382,7 @@ debtsRouter.post('/pay-credit-card', (req: AuthedRequest, res) => {
       src.id,
       payAmount,
       cc.name,
-      `Trả sao kê ${cc.name} (Chuyển ví — Không tính chi tiêu lần 2)`,
+      `Trả/Nạp thẻ ${cc.name} (Không tính chi tiêu lần 2)`,
       pairId,
       nowIso,
       nowIso
@@ -394,7 +394,7 @@ debtsRouter.post('/pay-credit-card', (req: AuthedRequest, res) => {
       cc.id,
       payAmount,
       src.name,
-      `Đã thanh toán dư nợ từ ${src.name}`,
+      `Cộng hạn mức từ ${src.name}`,
       pairId,
       nowIso,
       nowIso

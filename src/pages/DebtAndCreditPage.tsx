@@ -458,6 +458,9 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                           >
                             {formatVnd(owed)}
                           </div>
+                          <div style={{ fontSize: 11, color: 'var(--brand-teal)', fontWeight: 600 }} className="num">
+                            Hạn mức còn: {formatVnd(Math.max(0, limit - owed))}
+                          </div>
                         </div>
                       </div>
 
@@ -489,22 +492,18 @@ export const DebtAndCreditPage: React.FC<DebtAndCreditPageProps> = ({
                           >
                             <Pencil size={12} /> Sửa
                           </button>
-                          {owed > 0 ? (
-                            <button
-                              type="button"
-                              className="primary-btn"
-                              style={{ height: 30, padding: '0 10px', fontSize: 12, background: 'var(--brand-teal)' }}
-                              onClick={() => {
-                                setPayingCard(cc);
-                                setPayAmountStr(String(owed));
-                                setPayAccId(liquidAccounts[0]?.id ?? '');
-                              }}
-                            >
-                              Trả sao kê
-                            </button>
-                          ) : (
-                            <span style={{ color: 'var(--brand-teal)', fontWeight: 700 }}>Sạch nợ ✓</span>
-                          )}
+                          <button
+                            type="button"
+                            className="primary-btn"
+                            style={{ height: 30, padding: '0 10px', fontSize: 12, background: 'var(--brand-teal)' }}
+                            onClick={() => {
+                              setPayingCard(cc);
+                              setPayAmountStr(owed > 0 ? String(owed) : '');
+                              setPayAccId(liquidAccounts[0]?.id ?? '');
+                            }}
+                          >
+                            {owed > 0 ? 'Trả / Nạp thẻ' : '+ Nạp hạn mức'}
+                          </button>
                         </div>
                       </div>
                     </div>

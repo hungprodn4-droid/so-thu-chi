@@ -1028,5 +1028,42 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     expect(evil1).toBeNull();
     expect(evil2).toBeNull();
     expect(elapsedMs).toBeLessThan(100);
+
+    // 6. Verify credit card spending note is preserved verbatim in transaction note
+    expect(whRes.body.transaction.note).toContain('SHOPEEPAY1');
+    expect(fxParsed?.note).toContain('APPLE.COM/BILL');
+
+    // 7. Auto MB Bank -> Credit Card top-up/repayment: deducts MB Bank (-175,000), restores Credit Card limit (+175,000), 0đ extra expense/income!
+    const bankAcc = (init0.body.accounts as Array<{ id: string; kind: string }>).find(
+      (a) => a.kind === 'BANK'
+    )!;
+    await request(app)
+      .patch(`/api/finance/accounts/${bankAcc.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'MB Bank', balanceVnd: 5_000_000, accountNumberHint: '9612' });
+
+    const repayWh = await request(app)
+      .post(`/api/webhooks/ingest?key=${encodeURIComponent(webhookKey)}`)
+      .send({
+        app: 'com.mbmobile',
+        text: 'TK 0905569612 | GD: -175,000 VND 20/12/2026 18:00 | SD: 4,825,000 VND | ND: Thanh toan du no the tin dung',
+      });
+    expect(repayWh.status).toBe(201);
+    expect(repayWh.body.pairedAsTransfer).toBe(true);
+    expect(repayWh.body.transaction.type).toBe('TRANSFER');
+
+    const afterRepayInit = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    // MB Bank deducted -175,000 -> 4,825,000
+    expect(
+      afterRepayInit.body.accounts.find((a: { id: string }) => a.id === bankAcc.id).balance_vnd
+    ).toBe(4_825_000);
+    // Credit Card debt restored back to 0 (limit +175,000!)
+    expect(
+      afterRepayInit.body.accounts.find((a: { id: string }) => a.id === ccAcc.id).balance_vnd
+    ).toBe(0);
+    // Monthly expense stays strictly 175,000 (NOT doubled to 350,000!)
+    expect(afterRepayInit.body.summary.spentMonthNetVnd).toBe(175_000);
   });
 });

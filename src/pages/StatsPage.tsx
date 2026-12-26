@@ -631,7 +631,11 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                             ? `-${formatVnd(tx.net_amount_vnd)}`
                             : tx.type === 'INCOME'
                               ? `+${formatVnd(tx.net_amount_vnd)}`
-                              : formatVnd(tx.amount_vnd)}
+                              : tx.note && /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note)
+                                ? `+${formatVnd(tx.amount_vnd)}`
+                                : tx.note && /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note)
+                                  ? `-${formatVnd(tx.amount_vnd)}`
+                                  : formatVnd(tx.amount_vnd)}
                         </div>
                         {tx.net_amount_vnd < tx.amount_vnd && tx.type !== 'TRANSFER' && (
                           <div className="tx-gross-strike">{formatVnd(tx.amount_vnd)}</div>
@@ -1014,9 +1018,9 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                             }}
                             className="num"
                           >
-                            <span>{card.txCount} giao dịch tháng này</span>
+                            <span>{card.txCount} GD • Hạn mức còn: <strong style={{ color: 'var(--brand-teal)' }}>{formatVnd(Math.max(0, card.creditLimitVnd - card.currentDebtVnd))}</strong></span>
                             <span>
-                              Nợ: {formatVnd(card.currentDebtVnd)} / {formatVnd(card.creditLimitVnd)} ({card.utilizationPercent}%)
+                              Nợ: {formatVnd(card.currentDebtVnd)} ({card.utilizationPercent}%)
                             </span>
                           </div>
                           <div className="progress-track" style={{ height: 5 }}>
@@ -1192,18 +1196,25 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                               <span>•</span>
                               <span>
                                 {tx.type === 'TRANSFER'
-                                  ? 'Trả sao kê thẻ'
+                                  ? 'Cộng hạn mức thẻ (0đ chi/thu)'
                                   : tx.category_name ?? 'Khác'}
                               </span>
                             </div>
                           </div>
                           <div className="tx-amount-col">
-                            <div className={`tx-amount ${tx.type.toLowerCase()}`}>
+                            <div
+                              className={`tx-amount ${tx.type.toLowerCase()}`}
+                              style={
+                                tx.type === 'TRANSFER'
+                                  ? { color: 'var(--brand-teal)' }
+                                  : undefined
+                              }
+                            >
                               {tx.type === 'EXPENSE'
                                 ? `-${formatVnd(tx.net_amount_vnd)}`
                                 : tx.type === 'INCOME'
                                   ? `+${formatVnd(tx.net_amount_vnd)}`
-                                  : formatVnd(tx.amount_vnd)}
+                                  : `+${formatVnd(tx.amount_vnd)}`}
                             </div>
                             <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
                               {formatShortDateTime(tx.occurred_at)} · ✎

@@ -927,11 +927,15 @@ financeRouter.post('/transfers', (req: AuthedRequest, res) => {
   }
 
   const fromAcc = db
-    .prepare('SELECT id, workspace_id, name FROM accounts WHERE id = ? AND user_id = ?')
-    .get(fromAccountId, userId) as { id: string; workspace_id: string; name: string } | undefined;
+    .prepare('SELECT id, workspace_id, name, kind FROM accounts WHERE id = ? AND user_id = ?')
+    .get(fromAccountId, userId) as
+    | { id: string; workspace_id: string; name: string; kind: string }
+    | undefined;
   const toAcc = db
-    .prepare('SELECT id, workspace_id, name FROM accounts WHERE id = ? AND user_id = ?')
-    .get(toAccountId, userId) as { id: string; workspace_id: string; name: string } | undefined;
+    .prepare('SELECT id, workspace_id, name, kind FROM accounts WHERE id = ? AND user_id = ?')
+    .get(toAccountId, userId) as
+    | { id: string; workspace_id: string; name: string; kind: string }
+    | undefined;
 
   if (!fromAcc || !toAcc) {
     res.status(404).json({ error: 'Không tìm thấy ví nguồn hoặc ví nhận.' });
@@ -947,12 +951,21 @@ financeRouter.post('/transfers', (req: AuthedRequest, res) => {
   const outTxId = generateId('tx');
   const inTxId = generateId('tx');
   const userNote = (note ?? '').trim();
-  const outNote = userNote
-    ? `Chuyển sang ${toAcc.name}: ${userNote}`
-    : `Chuyển sang ${toAcc.name}`;
-  const inNote = userNote
-    ? `Nhận từ ${fromAcc.name}: ${userNote}`
-    : `Nhận từ ${fromAcc.name}`;
+  const isToCredit = toAcc.kind === 'CREDIT';
+  const outNote = isToCredit
+    ? userNote
+      ? `Trả/Nạp thẻ ${toAcc.name}: ${userNote}`
+      : `Trả/Nạp thẻ ${toAcc.name}`
+    : userNote
+      ? `Chuyển sang ${toAcc.name}: ${userNote}`
+      : `Chuyển sang ${toAcc.name}`;
+  const inNote = isToCredit
+    ? userNote
+      ? `Cộng hạn mức từ ${fromAcc.name}: ${userNote}`
+      : `Cộng hạn mức từ ${fromAcc.name}`
+    : userNote
+      ? `Nhận từ ${fromAcc.name}: ${userNote}`
+      : `Nhận từ ${fromAcc.name}`;
 
   db.transaction(() => {
     db.prepare('UPDATE accounts SET balance_vnd = balance_vnd - ? WHERE id = ? AND user_id = ?').run(
@@ -1153,8 +1166,8 @@ financeRouter.patch('/transactions/:id', (req: AuthedRequest, res) => {
     ): number => {
       if (t === 'EXPENSE') return -amt;
       if (t === 'INCOME') return amt;
-      if (noteStr && /^Nhận từ\s/i.test(noteStr)) return amt;
-      if (noteStr && /^Chuyển sang\s/i.test(noteStr)) return -amt;
+      if (noteStr && /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(noteStr)) return amt;
+      if (noteStr && /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(noteStr)) return -amt;
       return 0;
     };
 
@@ -1357,12 +1370,18 @@ financeRouter.delete('/transactions/:id', (req: AuthedRequest, res) => {
     .all(userId, tx.id, tx.id) as Array<{ expense_tx_id: string; refund_tx_id: string }>;
 
   db.transaction(() => {
-    if (tx.type === 'EXPENSE' || (tx.type === 'TRANSFER' && tx.note && /^Chuyển sang\s/i.test(tx.note))) {
+    if (
+      tx.type === 'EXPENSE' ||
+      (tx.type === 'TRANSFER' && tx.note && /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note))
+    ) {
       db.prepare('UPDATE accounts SET balance_vnd = balance_vnd + ? WHERE id = ?').run(
         tx.amount_vnd,
         tx.account_id
       );
-    } else if (tx.type === 'INCOME' || (tx.type === 'TRANSFER' && tx.note && /^Nhận từ\s/i.test(tx.note))) {
+    } else if (
+      tx.type === 'INCOME' ||
+      (tx.type === 'TRANSFER' && tx.note && /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note))
+    ) {
       db.prepare('UPDATE accounts SET balance_vnd = balance_vnd - ? WHERE id = ?').run(
         tx.amount_vnd,
         tx.account_id

@@ -275,30 +275,52 @@ export function parseBankNotification(
       const accountHint = extractLast4AccountHint(groups.account ?? groups.accountAlt);
 
       const fallbackNoteMatch =
-        /(?:Ref|ND|Nội dung|Lời nhắn|GD|MSG)\s*[:\s]\s*(?<nt>[^|;]+)$/i.exec(rawText);
+        /(?:Nội dung(?:\s*GD|\s*giao dịch)?|Noi dung(?:\s*GD|\s*giao dich)?|ND|Ref|Lời nhắn|Diễn giải|Đơn vị chấp nhận thẻ|Merchant|MSG)\s*[:]\s*(?<nt>[^|\n;]{2,140})/i.exec(
+          rawText
+        ) ??
+        /(?:Ref|ND|Nội dung|Lời nhắn|MSG)\s+(?<nt>[^|\n;]{2,140})$/i.exec(rawText);
+      const atMerchantMatch =
+        /(?:\btại\b|\btai\b|\bat\b)\s+(?<mer>[^|\n;.,]{2,80})/i.exec(rawText);
+
       const rawNote = (
         groups.note ??
         fallbackNoteMatch?.groups?.nt ??
         groups.counterparty ??
-        ''
+        (atMerchantMatch?.groups?.mer ? `Chi tiêu tại ${atMerchantMatch.groups.mer.trim()}` : '')
       )
-        .replace(/\.\s*Số dư.*$/i, '')
+        .replace(/\.\s*(?:Số dư|Hạn mức|HM\s*còn\s*lại).*$/i, '')
+        .replace(/\|\s*(?:SD|Số dư|HM|Hạn mức).*$/i, '')
         .replace(/\s+/g, ' ')
         .trim();
 
       const extracted = extractCounterpartyFromBankNote(rawNote);
       const counterparty =
-        groups.counterparty?.trim() || extracted.counterparty || null;
+        groups.counterparty?.trim() ||
+        atMerchantMatch?.groups?.mer?.trim() ||
+        extracted.counterparty ||
+        null;
       const cleanedSmsNote = rawNote
         .replace(/\b[A-Z]{2,}(?:\s+[A-Z]{2,}){1,4}\s+chuyen\s*(?:tien(?:\s*nhanh)?|khoan)\b/gi, ' ')
         .replace(/^[\s\-:._,|/]+|[\s\-:._,|/]+$/g, '')
         .replace(/\s+/g, ' ')
         .trim();
+
+      // For credit card notifications, if structured note wasn't captured, keep a clean snippet of the text so user always knows what they bought!
+      let fallbackCardSnippet = '';
+      if (!cleanedSmsNote && inst.kind === 'CREDIT') {
+        fallbackCardSnippet = rawText
+          .replace(/(?:Hạn mức|HM)[^|\n]*/gi, ' ')
+          .replace(/(?:Số thẻ|Thẻ|The)\s*[\d*xX.]{4,24}/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 120);
+      }
+
       const note =
         cleanedSmsNote ||
         (counterparty
-          ? `${direction === 'EXPENSE' ? 'Thanh toán' : 'Nhận từ'} ${counterparty}`
-          : `${inst.name} ${direction === 'EXPENSE' ? 'chi' : 'thu'}`);
+          ? `${direction === 'EXPENSE' ? 'Chi tiêu tại' : 'Nhận từ'} ${counterparty}`
+          : fallbackCardSnippet || `${inst.name} ${direction === 'EXPENSE' ? 'chi' : 'thu'}`);
 
       const dedupHash = computeNotificationDedupHash({
         userId: input.userId,
