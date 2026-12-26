@@ -251,4 +251,18 @@ export function initializeSchema(db: DbInstance): void {
   if (!userColNames.has('is_disabled')) {
     db.exec('ALTER TABLE users ADD COLUMN is_disabled INTEGER NOT NULL DEFAULT 0');
   }
+
+  // Safe idempotent cleanup: Credit Card inflows (+X limit restore / top-up) must be TRANSFER (0đ Income), never inflated monthly/daily Income
+  db.exec(`
+    UPDATE transactions
+    SET type = 'TRANSFER',
+        net_amount_vnd = 0,
+        category_id = NULL
+    WHERE type = 'INCOME'
+      AND account_id IN (SELECT id FROM accounts WHERE kind = 'CREDIT')
+      AND COALESCE(LOWER(note), '') NOT LIKE '%hoan tien%'
+      AND COALESCE(LOWER(note), '') NOT LIKE '%hoàn tiền%'
+      AND COALESCE(LOWER(note), '') NOT LIKE '%refund%'
+      AND COALESCE(LOWER(note), '') NOT LIKE '%cashback%';
+  `);
 }

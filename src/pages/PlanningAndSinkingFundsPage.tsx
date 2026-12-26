@@ -47,8 +47,16 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
   const [targetStr, setTargetStr] = useState('');
   const [monthsStr, setMonthsStr] = useState('6');
 
-  // Collapsible auto-rules accordion (closed by default so tab stays airy!)
+  // Collapsible auto-rules accordion & Full Add/Edit modal state
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [ruleModal, setRuleModal] = useState<{ open: boolean; rule: AutoRule | null }>({
+    open: false,
+    rule: null,
+  });
+  const [ruleKeyword, setRuleKeyword] = useState('');
+  const [ruleAccount, setRuleAccount] = useState('');
+  const [ruleCatId, setRuleCatId] = useState('');
+  const [savingRule, setSavingRule] = useState(false);
 
   const wsCommitments = commitments.filter((c) => c.workspace_id === workspace.id);
   const wsExpenseCategories = categories.filter(
@@ -57,9 +65,69 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
   const wsIncomeCategories = categories.filter(
     (c) => c.workspace_id === workspace.id && c.kind === 'INCOME'
   );
+  const wsAllCategories = [...wsExpenseCategories, ...wsIncomeCategories];
   const visibleCategories =
     catKindFilter === 'EXPENSE' ? wsExpenseCategories : wsIncomeCategories;
   const wsRules = autoRules.filter((r) => r.workspace_id === workspace.id);
+
+  const openAddRuleModal = () => {
+    setRuleKeyword('');
+    setRuleAccount('');
+    setRuleCatId(wsExpenseCategories[0]?.id ?? wsAllCategories[0]?.id ?? '');
+    setRuleModal({ open: true, rule: null });
+  };
+
+  const openEditRuleModal = (r: AutoRule) => {
+    setRuleKeyword(r.pattern_keyword ?? '');
+    setRuleAccount(r.counterparty_account ?? '');
+    setRuleCatId(r.category_id);
+    setRuleModal({ open: true, rule: r });
+  };
+
+  const handleSaveRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const kw = ruleKeyword.trim();
+    const acc = ruleAccount.trim();
+    if (!kw && !acc) {
+      onNotify('Vui lòng nhập từ khóa hoặc số tài khoản nhận diện.');
+      return;
+    }
+    if (!ruleCatId) {
+      onNotify('Vui lòng chọn danh mục phân loại.');
+      return;
+    }
+    setSavingRule(true);
+    try {
+      if (ruleModal.rule) {
+        await apiFetch(`/api/finance/rules/${encodeURIComponent(ruleModal.rule.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            patternKeyword: kw || null,
+            counterpartyAccount: acc || null,
+            categoryId: ruleCatId,
+          }),
+        });
+        onNotify('Đã cập nhật quy tắc tự phân loại!');
+      } else {
+        await apiFetch('/api/finance/rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            workspaceId: workspace.id,
+            patternKeyword: kw || undefined,
+            counterpartyAccount: acc || undefined,
+            categoryId: ruleCatId,
+          }),
+        });
+        onNotify('Đã thêm quy tắc tự phân loại mới!');
+      }
+      setRuleModal({ open: false, rule: null });
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể lưu quy tắc.');
+    } finally {
+      setSavingRule(false);
+    }
+  };
 
   const totalBudgetVnd = wsExpenseCategories.reduce(
     (acc, c) => acc + (c.monthly_budget_vnd || 0),
@@ -419,9 +487,10 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
         </section>
       )}
 
-      {/* Collapsible Auto-Rules Accordion (Hidden until tapped — zero clutter!) */}
-      <section className="surface-card" style={{ marginBottom: 0, padding: '10px 14px' }}>
+      {/* Collapsible Auto-Rules Accordion with Full Add / Edit / Delete */}
+      <section className="surface-card" style={{ marginBottom: 0, padding: '12px 14px' }}>
         <button
+          id="toggle-auto-rules-btn"
           type="button"
           onClick={() => setRulesOpen((v) => !v)}
           style={{
@@ -429,42 +498,84 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            fontWeight: 700,
-            fontSize: 13,
+            fontWeight: 800,
+            fontSize: 'var(--fs-section)',
           }}
         >
           <span>🤖 Quy tắc tự phân loại đã học ({wsRules.length})</span>
-          {rulesOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          {rulesOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
 
         {rulesOpen && (
-          <div style={{ marginTop: 10 }}>
+          <div style={{ marginTop: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <span style={{ fontSize: 'var(--fs-sub)', color: 'var(--ink-secondary)' }}>
+                Chạm vào quy tắc để sửa từ khóa hoặc đổi danh mục
+              </span>
+              <button
+                id="add-auto-rule-btn"
+                type="button"
+                className="primary-btn"
+                style={{ minHeight: 36, padding: '5px 12px', flexShrink: 0 }}
+                onClick={openAddRuleModal}
+              >
+                <Plus size={15} /> Thêm
+              </button>
+            </div>
+
             {wsRules.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                Chưa có quy tắc nào — khi bạn gán hạng mục trong Duyệt nhanh, app sẽ tự nhớ!
+              <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--ink-secondary)', padding: '8px 0' }}>
+                Chưa có quy tắc nào — bấm <strong>+ Thêm</strong> hoặc gán hạng mục trong Duyệt nhanh để app tự nhớ!
               </div>
             ) : (
               <div className="tx-list">
                 {wsRules.map((r) => (
-                  <div key={r.id} className="tx-item">
-                    <div className="tx-main">
+                  <div key={r.id} className="tx-item" style={{ gap: 8 }}>
+                    <div
+                      className="tx-main"
+                      role="button"
+                      tabIndex={0}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => openEditRuleModal(r)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') openEditRuleModal(r);
+                      }}
+                    >
                       <div className="tx-title">
                         {r.pattern_keyword ? `"${r.pattern_keyword}"` : r.counterparty_account}
                       </div>
                       <div className="tx-sub">
-                        <span>→ {r.category_name}</span>
+                        {r.pattern_keyword && r.counterparty_account && (
+                          <>
+                            <span>TK: {r.counterparty_account}</span>
+                            <span>•</span>
+                          </>
+                        )}
+                        <span className="tx-badge">→ {r.category_name}</span>
                         <span>•</span>
                         <span>{r.hit_count} lần</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="tx-badge"
-                      onClick={() => void handleDeleteRule(r.id)}
-                      aria-label="Xóa quy tắc"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        style={{ minHeight: 34, padding: '4px 10px' }}
+                        onClick={() => openEditRuleModal(r)}
+                        aria-label="Sửa quy tắc"
+                      >
+                        <Pencil size={13} /> Sửa
+                      </button>
+                      <button
+                        type="button"
+                        className="tx-badge"
+                        style={{ padding: '7px 8px', color: 'var(--coral-700)' }}
+                        onClick={() => void handleDeleteRule(r.id)}
+                        aria-label="Xóa quy tắc"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -472,6 +583,111 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
           </div>
         )}
       </section>
+
+      {/* Bottom Sheet: Create / Edit Auto-Rule */}
+      {ruleModal.open && (
+        <div className="modal-backdrop" onClick={() => !savingRule && setRuleModal({ open: false, rule: null })}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <form className="form-stack" onSubmit={handleSaveRule}>
+              <div className="section-heading">
+                <span>
+                  {ruleModal.rule ? '✏️ Sửa quy tắc tự phân loại' : '+ Thêm quy tắc tự phân loại'}
+                </span>
+                <button
+                  type="button"
+                  disabled={savingRule}
+                  onClick={() => setRuleModal({ open: false, rule: null })}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="rule-keyword-input">
+                  Từ khóa trong nội dung giao dịch
+                </label>
+                <input
+                  id="rule-keyword-input"
+                  className="text-input"
+                  type="text"
+                  placeholder="VD: HIGHLANDS, GRAB, TIEN NHA, SHOPEE..."
+                  value={ruleKeyword}
+                  onChange={(e) => setRuleKeyword(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="rule-account-input">
+                  Số tài khoản người nhận (tùy chọn)
+                </label>
+                <input
+                  id="rule-account-input"
+                  className="text-input num"
+                  type="text"
+                  placeholder="VD: 19036888999"
+                  value={ruleAccount}
+                  onChange={(e) => setRuleAccount(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="rule-category-select">
+                  Tự động gán vào danh mục
+                </label>
+                <select
+                  id="rule-category-select"
+                  className="select-input"
+                  value={ruleCatId}
+                  onChange={(e) => setRuleCatId(e.target.value)}
+                  required
+                >
+                  <optgroup label="Khoản Chi">
+                    {wsExpenseCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {resolveCategoryEmoji(c.icon, c.slug)} {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Khoản Thu">
+                    {wsIncomeCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {resolveCategoryEmoji(c.icon, c.slug)} {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                {ruleModal.rule && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    style={{ color: 'var(--coral-700)', borderColor: 'var(--coral-700)' }}
+                    disabled={savingRule}
+                    onClick={async () => {
+                      const id = ruleModal.rule!.id;
+                      setRuleModal({ open: false, rule: null });
+                      await handleDeleteRule(id);
+                    }}
+                  >
+                    <Trash2 size={15} /> Xóa
+                  </button>
+                )}
+                <button
+                  id="save-auto-rule-btn"
+                  type="submit"
+                  className="primary-btn"
+                  style={{ flex: 1 }}
+                  disabled={savingRule}
+                >
+                  {savingRule ? 'Đang lưu...' : 'Lưu quy tắc'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Sheet: Create / Edit / Delete Category */}
       {categoryModal.open && (

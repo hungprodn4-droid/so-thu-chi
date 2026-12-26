@@ -1786,7 +1786,124 @@ financeRouter.delete('/commitments/:id', (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
-// Personal Auto-Rules management
+// Personal Auto-Rules management (Create, Update, Delete)
+financeRouter.post('/rules', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+  const { workspaceId, patternKeyword, counterpartyAccount, categoryId } = req.body as {
+    workspaceId?: string;
+    patternKeyword?: string;
+    counterpartyAccount?: string;
+    categoryId?: string;
+  };
+
+  const kw = patternKeyword?.trim() || null;
+  const acc = counterpartyAccount?.trim() || null;
+  if (!kw && !acc) {
+    res.status(400).json({ error: 'Vui lòng nhập từ khóa hoặc số tài khoản nhận diện.' });
+    return;
+  }
+  if (!categoryId) {
+    res.status(400).json({ error: 'Vui lòng chọn danh mục phân loại.' });
+    return;
+  }
+
+  const cat = db
+    .prepare('SELECT id, workspace_id, name FROM categories WHERE id = ? AND user_id = ?')
+    .get(categoryId, userId) as { id: string; workspace_id: string; name: string } | undefined;
+  if (!cat) {
+    res.status(404).json({ error: 'Không tìm thấy danh mục đã chọn.' });
+    return;
+  }
+
+  const targetWsId = workspaceId || cat.workspace_id;
+  const id = generateId('rule');
+  db.prepare(
+    `INSERT INTO auto_rules (
+      id, user_id, workspace_id, pattern_keyword, counterparty_account, category_id, hit_count, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`
+  ).run(id, userId, targetWsId, kw, acc, cat.id, new Date().toISOString());
+
+  const created = db
+    .prepare(
+      `SELECT r.*, c.name as category_name
+       FROM auto_rules r
+       JOIN categories c ON c.id = r.category_id
+       WHERE r.id = ?`
+    )
+    .get(id);
+  res.status(201).json({ rule: created });
+});
+
+financeRouter.patch('/rules/:id', (req: AuthedRequest, res) => {
+  const db = getDb();
+  const userId = req.user!.id;
+  const ruleId = String(req.params.id);
+
+  const existing = db
+    .prepare('SELECT * FROM auto_rules WHERE id = ? AND user_id = ?')
+    .get(ruleId, userId) as
+    | {
+        id: string;
+        workspace_id: string;
+        pattern_keyword: string | null;
+        counterparty_account: string | null;
+        category_id: string;
+      }
+    | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Không tìm thấy quy tắc tự phân loại.' });
+    return;
+  }
+
+  const { patternKeyword, counterpartyAccount, categoryId } = req.body as {
+    patternKeyword?: string | null;
+    counterpartyAccount?: string | null;
+    categoryId?: string;
+  };
+
+  const nextKw =
+    patternKeyword !== undefined ? (patternKeyword?.trim() || null) : existing.pattern_keyword;
+  const nextAcc =
+    counterpartyAccount !== undefined
+      ? (counterpartyAccount?.trim() || null)
+      : existing.counterparty_account;
+
+  if (!nextKw && !nextAcc) {
+    res.status(400).json({ error: 'Quy tắc phải có ít nhất từ khóa hoặc số tài khoản.' });
+    return;
+  }
+
+  let nextCatId = existing.category_id;
+  if (categoryId) {
+    const cat = db
+      .prepare('SELECT id FROM categories WHERE id = ? AND user_id = ?')
+      .get(categoryId, userId) as { id: string } | undefined;
+    if (!cat) {
+      res.status(404).json({ error: 'Không tìm thấy danh mục đã chọn.' });
+      return;
+    }
+    nextCatId = cat.id;
+  }
+
+  db.prepare(
+    `UPDATE auto_rules
+     SET pattern_keyword = ?, counterparty_account = ?, category_id = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(nextKw, nextAcc, nextCatId, ruleId, userId);
+
+  const updated = db
+    .prepare(
+      `SELECT r.*, c.name as category_name
+       FROM auto_rules r
+       JOIN categories c ON c.id = r.category_id
+       WHERE r.id = ?`
+    )
+    .get(ruleId);
+  res.json({ rule: updated });
+});
+
 financeRouter.delete('/rules/:id', (req: AuthedRequest, res) => {
   const db = getDb();
   db.prepare('DELETE FROM auto_rules WHERE id = ? AND user_id = ?').run(

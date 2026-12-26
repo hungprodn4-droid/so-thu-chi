@@ -20,6 +20,11 @@ import {
 } from '../lib/api.ts';
 import { resolveCategoryEmoji } from '../lib/categoryIcons.ts';
 import type { ThemeMode } from '../lib/theme.ts';
+import {
+  getWalletVisual,
+  isCreditCardOutflowTransfer,
+  isCreditLimitRestoreTx,
+} from '../lib/walletStyles.ts';
 import type {
   Account,
   Category,
@@ -111,6 +116,8 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [txFilter, setTxFilter] = useState<'ALL' | 'EXPENSE' | 'INCOME' | 'REIMB' | 'TRANSFER'>('ALL');
+  const [txViewMode, setTxViewMode] = useState<'BY_DATE' | 'BY_WALLET'>('BY_WALLET');
+  const [walletFilterId, setWalletFilterId] = useState<string>('ALL');
 
   // Clean Bottom Sheets (Zero clutter on Home screen)
   const [activeSheet, setActiveSheet] = useState<
@@ -398,13 +405,14 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   const filteredTransactions = useMemo(
     () =>
       recentTransactions.filter((t) => {
+        if (walletFilterId !== 'ALL' && t.account_id !== walletFilterId) return false;
         if (txFilter === 'EXPENSE') return t.type === 'EXPENSE';
         if (txFilter === 'INCOME') return t.type === 'INCOME';
         if (txFilter === 'TRANSFER') return t.type === 'TRANSFER';
         if (txFilter === 'REIMB') return t.is_reimbursable === 1;
         return true;
       }),
-    [recentTransactions, txFilter]
+    [recentTransactions, txFilter, walletFilterId]
   );
 
   const groupedTransactions = useMemo(() => {
@@ -437,6 +445,173 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     }
     return groups;
   }, [filteredTransactions]);
+
+  const groupedByWallet = useMemo(() => {
+    const groups: Array<{
+      accountId: string;
+      accountName: string;
+      accountKind: string;
+      expenseVnd: number;
+      incomeVnd: number;
+      items: TransactionItem[];
+    }> = [];
+    const byAcc = new Map<string, (typeof groups)[number]>();
+
+    for (const tx of filteredTransactions) {
+      let g = byAcc.get(tx.account_id);
+      if (!g) {
+        g = {
+          accountId: tx.account_id,
+          accountName: tx.account_name,
+          accountKind: tx.account_kind,
+          expenseVnd: 0,
+          incomeVnd: 0,
+          items: [],
+        };
+        byAcc.set(tx.account_id, g);
+        groups.push(g);
+      }
+      g.items.push(tx);
+      if (tx.type === 'EXPENSE') g.expenseVnd += tx.net_amount_vnd;
+      if (tx.type === 'INCOME') g.incomeVnd += tx.net_amount_vnd;
+    }
+    return groups;
+  }, [filteredTransactions]);
+
+  const isDark = theme === 'dark';
+
+  const renderTxRow = (tx: TransactionItem, showWalletStrip: boolean, showDateInTime = false) => {
+    const wVis = getWalletVisual(tx.account_kind, tx.account_name, tx.account_id);
+    const isCcRestore = isCreditLimitRestoreTx(tx);
+    const isCcPayOut = isCreditCardOutflowTransfer(tx);
+    const emoji = isCcRestore
+      ? '🔄'
+      : tx.type === 'TRANSFER'
+        ? '⇄'
+        : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
+
+    const wBg = isDark ? wVis.bgDark : wVis.bgLight;
+    const wInk = isDark ? wVis.inkDark : wVis.inkLight;
+
+    return (
+      <div
+        key={tx.id}
+        className={`tx-item ${showWalletStrip ? 'with-wallet-strip' : ''}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => setEditingTx(tx)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+        }}
+        style={{ cursor: 'pointer' }}
+      >
+        {showWalletStrip && (
+          <div
+            className="wallet-left-strip"
+            style={{ background: isCcRestore ? '#0284C7' : wVis.accent }}
+          />
+        )}
+        <div
+          className="tx-avatar"
+          style={{
+            background: isCcRestore ? 'var(--info-bg)' : wBg,
+            borderColor: isCcRestore ? 'var(--info-border)' : wVis.accent,
+          }}
+        >
+          {emoji}
+        </div>
+        <div className="tx-main">
+          <div className="tx-title">
+            {isCcRestore
+              ? tx.note || 'Hoàn hạn mức thẻ tín dụng'
+              : tx.note || tx.counterparty || 'Giao dịch'}
+          </div>
+          <div className="tx-sub">
+            {showWalletStrip && (
+              <span
+                className="wallet-badge-pill"
+                style={{
+                  background: wBg,
+                  color: wInk,
+                  border: `1.5px solid ${wVis.accent}`,
+                }}
+              >
+                {wVis.icon} {tx.account_name}
+              </span>
+            )}
+            <span>
+              {isCcRestore
+                ? 'Khôi phục HM • 0đ Thu'
+                : isCcPayOut
+                  ? 'Trả thẻ TD • 0đ Chi'
+                  : tx.type === 'TRANSFER'
+                    ? 'Chuyển ví (0đ)'
+                    : tx.category_name ?? 'Khác'}
+            </span>
+            {tx.is_reimbursable === 1 && (
+              <span className="tx-badge reimb">
+                {tx.net_amount_vnd > 0 ? '💸 Thu bạn trả' : '✓ Đã thu đủ'}
+              </span>
+            )}
+          </div>
+          {typeof tx.balance_after_vnd === 'number' && (
+            <div
+              style={{
+                fontSize: 'calc(11.5px * var(--zoom-factor))',
+                fontWeight: 600,
+                color: 'var(--ink-tertiary)',
+                marginTop: 2,
+              }}
+              className="num"
+            >
+              {tx.account_kind === 'CREDIT' ? 'Dư nợ lúc đó:' : 'Dư ví lúc đó:'}{' '}
+              <strong>
+                {formatVnd(
+                  tx.account_kind === 'CREDIT'
+                    ? Math.abs(Math.min(0, tx.balance_after_vnd))
+                    : tx.balance_after_vnd
+                )}
+              </strong>
+            </div>
+          )}
+        </div>
+        <div className="tx-amount-col">
+          <div
+            className={`tx-amount ${
+              isCcRestore ? 'credit-repay' : tx.type.toLowerCase()
+            }`}
+          >
+            {tx.type === 'EXPENSE'
+              ? `-${formatVnd(tx.net_amount_vnd)}`
+              : tx.type === 'INCOME'
+                ? `+${formatVnd(tx.net_amount_vnd)}`
+                : isCcRestore || isCcPayOut
+                  ? `⇄ ${formatVnd(tx.amount_vnd)}`
+                  : tx.note && /^Nhận từ/i.test(tx.note)
+                    ? `+${formatVnd(tx.amount_vnd)}`
+                    : tx.note && /^Chuyển sang/i.test(tx.note)
+                      ? `-${formatVnd(tx.amount_vnd)}`
+                      : `⇄ ${formatVnd(tx.amount_vnd)}`}
+          </div>
+          {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
+            <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
+          ) : (
+            <div
+              style={{
+                fontSize: 'calc(11.5px * var(--zoom-factor))',
+                fontWeight: 600,
+                color: isCcRestore ? 'var(--info-ink)' : 'var(--ink-tertiary)',
+              }}
+            >
+              {isCcRestore
+                ? 'Hạn mức · ✎'
+                : `${showDateInTime ? formatDayGroupLabel(toLocalDateKey(tx.occurred_at)).split('•')[1]?.trim() || '' : formatTimeHHMM(tx.occurred_at)} · ✎`}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const topAlert = summary.burnRateAlerts[0];
   const wsCatsForManual = categories.filter(
@@ -705,8 +880,62 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           </div>
         )}
 
-        {/* 6. Filter Pills + Date-Grouped Transaction Feed */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* 6. Cách 3: View Mode Switch (Gom theo Ví ⇄ Theo Ngày), Wallet Filter & Feed */}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+          <div className="view-mode-switch" role="tablist" aria-label="Chế độ xem lịch sử">
+            <button
+              id="home-view-by-wallet-btn"
+              type="button"
+              className={`view-mode-btn ${txViewMode === 'BY_WALLET' ? 'active' : ''}`}
+              onClick={() => setTxViewMode('BY_WALLET')}
+            >
+              🏦 Gom theo từng Ví
+            </button>
+            <button
+              id="home-view-by-date-btn"
+              type="button"
+              className={`view-mode-btn ${txViewMode === 'BY_DATE' ? 'active' : ''}`}
+              onClick={() => setTxViewMode('BY_DATE')}
+            >
+              📅 Xem theo Ngày
+            </button>
+          </div>
+
+          {/* Color-coded Wallet Filter Strip */}
+          {wsAccounts.length > 1 && (
+            <div className="feed-filter-bar" aria-label="Lọc theo ví">
+              <button
+                type="button"
+                className={`feed-filter-pill ${walletFilterId === 'ALL' ? 'active' : ''}`}
+                onClick={() => setWalletFilterId('ALL')}
+              >
+                Tất cả ({wsAccounts.length} ví)
+              </button>
+              {wsAccounts.map((acc) => {
+                const vis = getWalletVisual(acc.kind, acc.name, acc.id);
+                const active = walletFilterId === acc.id;
+                const wBg = isDark ? vis.bgDark : vis.bgLight;
+                const wInk = isDark ? vis.inkDark : vis.inkLight;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    className="feed-filter-pill"
+                    style={{
+                      background: active ? vis.accent : wBg,
+                      color: active ? '#ffffff' : wInk,
+                      borderColor: vis.accent,
+                    }}
+                    onClick={() => setWalletFilterId(active ? 'ALL' : acc.id)}
+                  >
+                    {vis.icon} {acc.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Type Filter Pills */}
           <div className="feed-filter-bar">
             {(
               [
@@ -743,11 +972,11 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               }}
             >
               <div>
-                <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--brand-teal)' }}>
+                <div style={{ fontSize: 'var(--fs-sub)', fontWeight: 800, color: 'var(--brand-teal)' }}>
                   🤝 Đang ứng chi hộ:{' '}
                   <span className="num">{formatVnd(openReimbTotalVnd)}</span>
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--ink-secondary)', marginTop: 2 }}>
                   Chạm khoản chi để thu tiền hoặc mở{' '}
                   <button
                     type="button"
@@ -768,9 +997,8 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 type="button"
                 className="primary-btn"
                 style={{
-                  height: 38,
-                  padding: '0 13px',
-                  fontSize: 13.5,
+                  minHeight: 38,
+                  padding: '6px 13px',
                   background: 'var(--brand-teal)',
                   color: '#ffffff',
                   flexShrink: 0,
@@ -795,10 +1023,10 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               }}
             >
               <div>
-                <div style={{ fontSize: 14, fontWeight: 800 }}>
+                <div style={{ fontSize: 'var(--fs-sub)', fontWeight: 800 }}>
                   ⇄ Chuyển tiền nội bộ giữa các ví
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--ink-secondary)', marginTop: 2 }}>
                   Tự trừ ví nguồn &amp; cộng ví nhận • 0đ chi tiêu
                 </div>
               </div>
@@ -806,7 +1034,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 id="home-add-transfer-btn"
                 type="button"
                 className="primary-btn"
-                style={{ height: 38, padding: '0 13px', fontSize: 13.5, flexShrink: 0 }}
+                style={{ minHeight: 38, padding: '6px 13px', flexShrink: 0 }}
                 onClick={() => openEasyAddWithMode('TRANSFER')}
               >
                 + Chuyển ví
@@ -814,14 +1042,13 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             </div>
           )}
 
-          {groupedTransactions.length === 0 ? (
+          {filteredTransactions.length === 0 ? (
             <div
               className="surface-card"
               style={{
                 textAlign: 'center',
                 padding: '28px 14px',
                 color: 'var(--ink-secondary)',
-                fontSize: 14.5,
                 fontWeight: 600,
                 display: 'flex',
                 flexDirection: 'column',
@@ -855,6 +1082,56 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 </button>
               )}
             </div>
+          ) : txViewMode === 'BY_WALLET' ? (
+            groupedByWallet.map((wGroup) => {
+              const vis = getWalletVisual(wGroup.accountKind, wGroup.accountName, wGroup.accountId);
+              const wBg = isDark ? vis.bgDark : vis.bgLight;
+              const wInk = isDark ? vis.inkDark : vis.inkLight;
+              return (
+                <div
+                  key={wGroup.accountId}
+                  className="wallet-group-card"
+                  style={{ borderColor: vis.accent }}
+                >
+                  <div
+                    className="wallet-group-header"
+                    style={{ background: wBg, borderBottomColor: vis.accent }}
+                  >
+                    <span className="wallet-group-title" style={{ color: wInk }}>
+                      <span>{vis.icon}</span>
+                      <span>{wGroup.accountName}</span>
+                      <span
+                        style={{
+                          fontSize: 'calc(11px * var(--zoom-factor))',
+                          opacity: 0.85,
+                          fontWeight: 700,
+                        }}
+                      >
+                        ({wGroup.items.length})
+                      </span>
+                    </span>
+                    <span className="num" style={{ fontSize: 'var(--fs-sub)', fontWeight: 900 }}>
+                      {wGroup.incomeVnd > 0 && (
+                        <span style={{ color: 'var(--brand-teal)', marginRight: 6 }}>
+                          +{formatVnd(wGroup.incomeVnd)}
+                        </span>
+                      )}
+                      {wGroup.expenseVnd > 0 && (
+                        <span style={{ color: 'var(--brand-orange)' }}>
+                          -{formatVnd(wGroup.expenseVnd)}
+                        </span>
+                      )}
+                      {wGroup.incomeVnd === 0 && wGroup.expenseVnd === 0 && (
+                        <span style={{ color: wInk }}>0đ Thu/Chi</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="tx-list">
+                    {wGroup.items.map((tx) => renderTxRow(tx, false, true))}
+                  </div>
+                </div>
+              );
+            })
           ) : (
             groupedTransactions.map((group) => (
               <div key={group.dateKey} className="tx-day-group">
@@ -886,87 +1163,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
 
                 <div className="tx-day-card">
                   <div className="tx-list">
-                    {group.items.map((tx) => {
-                      const emoji =
-                        tx.type === 'TRANSFER'
-                          ? '⇄'
-                          : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
-                      return (
-                        <div
-                          key={tx.id}
-                          className="tx-item"
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => setEditingTx(tx)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
-                          }}
-                          style={{ cursor: 'pointer' }}
-                        >
-                          <div className="tx-avatar">{emoji}</div>
-                          <div className="tx-main">
-                            <div className="tx-title">
-                              {tx.note || tx.counterparty || 'Giao dịch'}
-                            </div>
-                            <div className="tx-sub">
-                              <span>{tx.account_name}</span>
-                              <span>•</span>
-                              <span>
-                                {tx.type === 'TRANSFER'
-                                  ? 'Chuyển ví (0đ)'
-                                  : tx.category_name ?? 'Khác'}
-                              </span>
-                              {tx.is_reimbursable === 1 && (
-                                <span className="tx-badge reimb">
-                                  {tx.net_amount_vnd > 0 ? '💸 Thu bạn trả' : '✓ Đã thu đủ'}
-                                </span>
-                              )}
-                            </div>
-                            {typeof tx.balance_after_vnd === 'number' && (
-                              <div
-                                style={{
-                                  fontSize: 12.5,
-                                  fontWeight: 600,
-                                  color: 'var(--ink-tertiary)',
-                                  marginTop: 2,
-                                }}
-                                className="num"
-                              >
-                                Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
-                              </div>
-                            )}
-                          </div>
-                          <div className="tx-amount-col">
-                            <div className={`tx-amount ${tx.type.toLowerCase()}`}>
-                              {tx.type === 'EXPENSE'
-                                ? `-${formatVnd(tx.net_amount_vnd)}`
-                                : tx.type === 'INCOME'
-                                  ? `+${formatVnd(tx.net_amount_vnd)}`
-                                  : tx.note &&
-                                      /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note)
-                                    ? `+${formatVnd(tx.amount_vnd)}`
-                                    : tx.note &&
-                                        /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note)
-                                      ? `-${formatVnd(tx.amount_vnd)}`
-                                      : formatVnd(tx.amount_vnd)}
-                            </div>
-                            {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
-                              <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
-                            ) : (
-                              <div
-                                style={{
-                                  fontSize: 12.5,
-                                  fontWeight: 600,
-                                  color: 'var(--ink-tertiary)',
-                                }}
-                              >
-                                {formatTimeHHMM(tx.occurred_at)} · ✎
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {group.items.map((tx) => renderTxRow(tx, true, false))}
                   </div>
                 </div>
               </div>

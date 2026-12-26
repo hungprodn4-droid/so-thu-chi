@@ -1065,5 +1065,56 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
     ).toBe(0);
     // Monthly expense stays strictly 175,000 (NOT doubled to 350,000!)
     expect(afterRepayInit.body.summary.spentMonthNetVnd).toBe(175_000);
+
+    // 8. Verify daily calendar keeps incomeVnd = 0 (NOT inflated by +175,000 credit limit restore!) and records creditRepayVnd = 175,000
+    const statsAfterRepay = await request(app)
+      .get(`/api/finance/stats?workspaceId=${wsId}&month=2026-12`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(statsAfterRepay.status).toBe(200);
+    expect(statsAfterRepay.body.stats.totalIncomeVnd).toBe(0);
+    const repayDay = (
+      statsAfterRepay.body.stats.calendarDays as Array<{
+        date: string;
+        incomeVnd: number;
+        creditRepayVnd: number;
+      }>
+    ).find((d) => d.creditRepayVnd > 0);
+    expect(repayDay).toBeTruthy();
+    expect(repayDay!.incomeVnd).toBe(0);
+    expect(repayDay!.creditRepayVnd).toBe(175_000);
+
+    // 9. Verify full Auto-Rules CRUD (POST -> PATCH -> DELETE)
+    const expCats = (init0.body.categories as Array<{ id: string; kind: string }>).filter(
+      (c) => c.kind === 'EXPENSE'
+    );
+    const createRuleRes = await request(app)
+      .post('/api/finance/rules')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        patternKeyword: 'HIGHLANDS',
+        categoryId: expCats[0].id,
+      });
+    expect(createRuleRes.status).toBe(201);
+    const ruleId = createRuleRes.body.rule.id as string;
+    expect(createRuleRes.body.rule.pattern_keyword).toBe('HIGHLANDS');
+
+    const patchRuleRes = await request(app)
+      .patch(`/api/finance/rules/${ruleId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        patternKeyword: 'KATINAT',
+        counterpartyAccount: '1903999888',
+        categoryId: expCats[1]?.id ?? expCats[0].id,
+      });
+    expect(patchRuleRes.status).toBe(200);
+    expect(patchRuleRes.body.rule.pattern_keyword).toBe('KATINAT');
+    expect(patchRuleRes.body.rule.counterparty_account).toBe('1903999888');
+    expect(patchRuleRes.body.rule.category_id).toBe(expCats[1]?.id ?? expCats[0].id);
+
+    const delRuleRes = await request(app)
+      .delete(`/api/finance/rules/${ruleId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delRuleRes.status).toBe(200);
   });
 });

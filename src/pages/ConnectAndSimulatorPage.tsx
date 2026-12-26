@@ -23,9 +23,12 @@ import {
 } from '../lib/pwaAutoUpdate.ts';
 import {
   BRAND_COLOR_OPTIONS,
+  UI_STYLE_OPTIONS,
+  UI_ZOOM_STEPS,
   type BrandColor,
-  type FontScaleMode,
   type ThemeMode,
+  type UiStyle,
+  type UiZoomPercent,
 } from '../lib/theme.ts';
 import type { UserProfile } from '../types.ts';
 
@@ -34,11 +37,13 @@ interface ConnectAndSimulatorPageProps {
   activeWorkspaceId?: string;
   activeWorkspaceName?: string;
   theme?: ThemeMode;
+  uiStyle?: UiStyle;
   brandColor?: BrandColor;
-  fontScale?: FontScaleMode;
+  uiZoom?: UiZoomPercent;
   onToggleTheme?: () => void;
+  onSelectUiStyle?: (style: UiStyle) => void;
   onSelectBrandColor?: (brand: BrandColor) => void;
-  onSelectFontScale?: (scale: FontScaleMode) => void;
+  onSelectUiZoom?: (zoom: UiZoomPercent) => void;
   onOpenBudget?: () => void;
   onUserUpdated: (u: UserProfile) => void;
   onRefreshFinance: () => Promise<void>;
@@ -51,11 +56,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   activeWorkspaceId,
   activeWorkspaceName,
   theme = 'light',
+  uiStyle = 'crisp',
   brandColor = 'gold',
-  fontScale = 'xl',
+  uiZoom = 110,
   onToggleTheme,
+  onSelectUiStyle,
   onSelectBrandColor,
-  onSelectFontScale,
+  onSelectUiZoom,
   onOpenBudget,
   onUserUpdated,
   onRefreshFinance,
@@ -324,8 +331,8 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
         </div>
       </div>
 
-      {/* Appearance, Brand Color & Font Size Card */}
-      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+      {/* Personalization Studio: Accessibility Zoom, 4 UI Styles, 8 Brand Colors & Light/Dark */}
+      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
         <div
           style={{
             display: 'flex',
@@ -335,11 +342,11 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           }}
         >
           <div>
-            <div style={{ fontWeight: 800, fontSize: 15 }}>
-              {theme === 'dark' ? '🌙 Chế độ Tối (Đậm nét)' : '☀️ Chế độ Sáng (Siêu rõ)'}
+            <div style={{ fontWeight: 900, fontSize: 'var(--fs-section)' }}>
+              ✨ Cá nhân hóa Giao diện
             </div>
-            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
-              Tương phản cao, tự nhớ cho lần mở sau
+            <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Tự chỉnh cỡ chữ, kiểu giao diện &amp; màu sắc theo ý thích
             </div>
           </div>
           {onToggleTheme && (
@@ -347,7 +354,7 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
               id="utilities-theme-toggle-btn"
               type="button"
               className="secondary-btn"
-              style={{ height: 38, padding: '0 13px', fontSize: 13.5, flexShrink: 0 }}
+              style={{ flexShrink: 0 }}
               onClick={onToggleTheme}
             >
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -356,11 +363,146 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           )}
         </div>
 
-        {/* 5 Signature Brand Color Picker */}
+        {/* 1. Accessibility Zoom (90% - 140%) for Weak Eyesight */}
+        {onSelectUiZoom && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontWeight: 800, fontSize: 'var(--fs-sub)' }}>
+                🔍 Phóng to chữ &amp; giao diện (Mắt yếu)
+              </span>
+              <span className="tx-badge num">{uiZoom}%</span>
+            </div>
+
+            <div className="zoom-control-bar">
+              <button
+                id="ui-zoom-minus-btn"
+                type="button"
+                className="zoom-step-btn"
+                disabled={uiZoom <= UI_ZOOM_STEPS[0]}
+                onClick={() => {
+                  const idx = UI_ZOOM_STEPS.indexOf(uiZoom);
+                  if (idx > 0) onSelectUiZoom(UI_ZOOM_STEPS[idx - 1]);
+                }}
+                aria-label="Thu nhỏ chữ và giao diện"
+              >
+                −
+              </button>
+
+              <div style={{ textAlign: 'center', flex: 1 }}>
+                <div style={{ fontWeight: 900, fontSize: 'var(--fs-title)' }} className="num">
+                  {uiZoom}% —{' '}
+                  {uiZoom <= 90
+                    ? 'Nhỏ gọn'
+                    : uiZoom === 100
+                      ? 'Tiêu chuẩn'
+                      : uiZoom === 110
+                        ? 'Chữ To'
+                        : uiZoom === 120
+                          ? 'Rất To'
+                          : uiZoom === 130
+                            ? 'Mắt yếu'
+                            : 'Cực đại'}
+                </div>
+                <div style={{ fontSize: 'calc(11px * var(--zoom-factor))', color: 'var(--ink-secondary)' }}>
+                  Bấm − / + để phóng to cả chữ lẫn nút bấm
+                </div>
+              </div>
+
+              <button
+                id="ui-zoom-plus-btn"
+                type="button"
+                className="zoom-step-btn"
+                disabled={uiZoom >= UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1]}
+                onClick={() => {
+                  const idx = UI_ZOOM_STEPS.indexOf(uiZoom);
+                  if (idx < UI_ZOOM_STEPS.length - 1) onSelectUiZoom(UI_ZOOM_STEPS[idx + 1]);
+                }}
+                aria-label="Phóng to chữ và giao diện"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Quick Zoom Presets */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+              {(
+                [
+                  [100, '100% Vừa'],
+                  [110, '110% To'],
+                  [130, '130% Rất to'],
+                  [140, '140% Tối đa'],
+                ] as const
+              ).map(([pct, lbl]) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className={uiZoom === pct ? 'primary-btn' : 'secondary-btn'}
+                  style={{ minHeight: 34, padding: '4px 4px', fontSize: 12 }}
+                  onClick={() => {
+                    onSelectUiZoom(pct);
+                    onNotify(`Đã chỉnh độ phóng to giao diện: ${pct}%`);
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            {/* Live Readability Preview */}
+            <div
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1.5px dashed var(--hairline-strong)',
+                borderRadius: 12,
+                padding: '9px 12px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <div>
+                <div className="tx-title">🍜 Phở Bò Tái Nạm (Mẫu xem thử)</div>
+                <div className="tx-sub">MB Bank • Ăn uống • 12:15</div>
+              </div>
+              <div className="tx-amount expense">-65,000đ</div>
+            </div>
+          </div>
+        )}
+
+        {/* 2. 4 UI Style Packs */}
+        {onSelectUiStyle && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ fontWeight: 800, fontSize: 'var(--fs-sub)' }}>
+              🖼️ Chọn bộ giao diện (4 phong cách)
+            </div>
+            <div className="ui-style-grid">
+              {UI_STYLE_OPTIONS.map((st) => {
+                const active = st.id === uiStyle;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`ui-style-card ${active ? 'active' : ''}`}
+                    onClick={() => {
+                      onSelectUiStyle(st.id);
+                      onNotify(`Đã đổi sang bộ giao diện: ${st.label}`);
+                    }}
+                  >
+                    <span style={{ fontWeight: 900, fontSize: 'var(--fs-sub)' }}>{st.label}</span>
+                    <span style={{ fontSize: 12, opacity: 0.85, lineHeight: 1.3 }}>{st.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 3. 8 Signature Brand Colors */}
         {onSelectBrandColor && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <div style={{ fontWeight: 800, fontSize: 14 }}>
-              🎨 Màu đại diện app:{' '}
+            <div style={{ fontWeight: 800, fontSize: 'var(--fs-sub)' }}>
+              🎨 Màu sắc cá nhân hóa (8 tông màu):{' '}
               <span style={{ color: 'var(--brand-nav-active)' }}>
                 {BRAND_COLOR_OPTIONS.find((b) => b.id === brandColor)?.label}
               </span>
@@ -375,7 +517,7 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
                     className={`brand-swatch-btn ${active ? 'active' : ''}`}
                     onClick={() => {
                       onSelectBrandColor(opt.id);
-                      onNotify(`Đã đổi màu đại diện sang ${opt.label}!`);
+                      onNotify(`Đã đổi tông màu sang ${opt.label}!`);
                     }}
                     title={opt.tagline}
                   >
@@ -384,42 +526,11 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
                       style={{ background: opt.swatch, borderColor: opt.swatchBorder }}
                     />
                     <span style={{ lineHeight: 1.15, textAlign: 'center' }}>
-                      {opt.label.split(' ').slice(0, 2).join(' ')}
+                      {opt.label}
                     </span>
                   </button>
                 );
               })}
-            </div>
-          </div>
-        )}
-
-        {/* Font Scale Switcher (Chữ Siêu To default vs Chữ Rõ) */}
-        {onSelectFontScale && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontWeight: 800, fontSize: 14 }}>🔤 Cỡ chữ toàn app</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <button
-                type="button"
-                className={fontScale === 'xl' ? 'primary-btn' : 'secondary-btn'}
-                style={{ height: 40, fontSize: 14 }}
-                onClick={() => {
-                  onSelectFontScale('xl');
-                  onNotify('Đang dùng Chữ Siêu To!');
-                }}
-              >
-                AA Siêu To (Mặc định)
-              </button>
-              <button
-                type="button"
-                className={fontScale === 'std' ? 'primary-btn' : 'secondary-btn'}
-                style={{ height: 40, fontSize: 14 }}
-                onClick={() => {
-                  onSelectFontScale('std');
-                  onNotify('Đã chuyển sang Chữ Rõ tiêu chuẩn!');
-                }}
-              >
-                Aa Chữ Rõ
-              </button>
             </div>
           </div>
         )}
@@ -431,14 +542,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
             style={{
               width: '100%',
               justifyContent: 'space-between',
-              padding: '0 14px',
-              height: 44,
+              padding: '8px 14px',
             }}
             onClick={onOpenBudget}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <PieChart size={17} />
-              <span>Ngân sách, Danh mục &amp; Quỹ định kỳ</span>
+              <span>Ngân sách, Danh mục &amp; Quy tắc tự phân loại</span>
             </span>
             <span style={{ color: 'var(--ink-secondary)' }}>Mở ›</span>
           </button>

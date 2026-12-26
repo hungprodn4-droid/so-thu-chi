@@ -202,6 +202,8 @@ export interface CalendarDayStat {
   expenseVnd: number;
   netVnd: number;
   txCount: number;
+  creditRepayVnd?: number;
+  transferCount?: number;
 }
 
 export interface MonthlyTrendPoint {

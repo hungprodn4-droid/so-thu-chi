@@ -364,18 +364,20 @@ export function ingestAndCleanTransaction(
       }
     } else if (
       !transferPairId &&
-      isCardRepaymentCue &&
       input.direction === 'INCOME' &&
-      resolvedAccMeta?.kind === 'CREDIT'
+      resolvedAccMeta?.kind === 'CREDIT' &&
+      !/\b(?:refund|hoàn\s*tiền|hoan\s*tien|cashback|hoàn\s*trả\s*đơn)\b/i.test(
+        `${input.note ?? ''} ${input.rawSourceText ?? ''}`
+      )
     ) {
-      // Single-sided Credit Card repayment credit (+X): still restores card limit (+X) without inflating monthly Income!
+      // Any non-refund Credit Card inflow (+X) restores card limit without inflating monthly/daily Income!
       finalType = 'TRANSFER';
       netAmountVnd = 0;
       categoryId = null;
       confidence = 0.99;
       reviewStatus = 'CONFIRMED';
-      if (!/^Cộng hạn mức/i.test(finalNote)) {
-        finalNote = `Cộng hạn mức thẻ: ${finalNote}`.slice(0, 160);
+      if (!/^(?:Cộng hạn mức|Hoàn hạn mức)/i.test(finalNote)) {
+        finalNote = `Hoàn hạn mức thẻ: ${finalNote}`.slice(0, 160);
       }
     }
 

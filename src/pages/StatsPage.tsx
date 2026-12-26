@@ -8,6 +8,11 @@ import {
   getStoredToken,
 } from '../lib/api.ts';
 import { resolveCategoryEmoji } from '../lib/categoryIcons.ts';
+import {
+  getWalletVisual,
+  isCreditCardOutflowTransfer,
+  isCreditLimitRestoreTx,
+} from '../lib/walletStyles.ts';
 import type {
   Account,
   Category,
@@ -475,7 +480,11 @@ export const StatsPage: React.FC<StatsPageProps> = ({
               {stats.calendarDays.map((day) => {
                 const isSelected = selectedDate === day.date;
                 const isToday = stats.todayVnDate === day.date;
-                const hasActivity = day.incomeVnd > 0 || day.expenseVnd > 0 || day.txCount > 0;
+                const hasActivity =
+                  day.incomeVnd > 0 ||
+                  day.expenseVnd > 0 ||
+                  day.txCount > 0 ||
+                  (day.transferCount ?? 0) > 0;
                 return (
                   <button
                     key={day.date}
@@ -490,16 +499,19 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                     {day.expenseVnd > 0 && (
                       <span className="cal-amt exp">-{formatCompactMoney(day.expenseVnd)}</span>
                     )}
+                    {(day.creditRepayVnd ?? 0) > 0 && (
+                      <span className="cal-amt trf">⇄ Thẻ</span>
+                    )}
                   </button>
                 );
               })}
             </div>
           </section>
 
-          {/* Selected Day (or Whole Month) Transaction History with Historical Balance */}
+          {/* Selected Day (or Whole Month) Transaction History with Wallet Colors & Clean Credit-Card Limit Restore */}
           <section className="surface-card" style={{ marginBottom: 0 }}>
             <div className="section-heading" style={{ marginBottom: 8 }}>
-              <span style={{ fontSize: 13.5 }}>
+              <span>
                 {selectedDayInfo
                   ? `Chi tiết ngày ${String(selectedDayInfo.day).padStart(2, '0')}/${String(stats.month).padStart(2, '0')} (${visibleTxs.length} GD)`
                   : `Tất cả giao dịch ${monthTitle} (${stats.transactions.length} GD)`}
@@ -508,7 +520,7 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedDate(null)}
-                  style={{ fontSize: 12, color: 'var(--brand-orange)', fontWeight: 700 }}
+                  style={{ fontSize: 'var(--fs-sub)', color: 'var(--brand-orange)', fontWeight: 800 }}
                 >
                   Xem cả tháng
                 </button>
@@ -517,58 +529,81 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                   type="button"
                   onClick={() => void handleExportCsv()}
                   style={{
-                    fontSize: 12,
+                    fontSize: 'var(--fs-sub)',
                     color: 'var(--brand-teal)',
-                    fontWeight: 700,
+                    fontWeight: 800,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 4,
                   }}
                 >
-                  <Download size={13} /> Excel
+                  <Download size={14} /> Excel
                 </button>
               )}
             </div>
 
             {selectedDayInfo && (
-              <div
-                id="stats-daily-summary-strip"
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(3, 1fr)',
-                  gap: 6,
-                  background: 'var(--bg-subtle)',
-                  padding: '8px 10px',
-                  borderRadius: 10,
-                  fontSize: 12,
-                  marginBottom: 8,
-                  textAlign: 'center',
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>Tổng giao dịch</div>
-                  <strong className="num" style={{ fontSize: 13, color: 'var(--ink-primary)' }}>
-                    {visibleTxs.length} GD
-                  </strong>
-                </div>
+              <>
                 <div
+                  id="stats-daily-summary-strip"
                   style={{
-                    borderLeft: '1px solid var(--hairline)',
-                    borderRight: '1px solid var(--hairline)',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: 6,
+                    background: 'var(--bg-subtle)',
+                    padding: '9px 10px',
+                    borderRadius: 12,
+                    marginBottom: (selectedDayInfo.creditRepayVnd ?? 0) > 0 ? 8 : 10,
+                    textAlign: 'center',
                   }}
                 >
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>Thu trong ngày</div>
-                  <strong className="num" style={{ fontSize: 12.5, color: 'var(--brand-teal)' }}>
-                    +{formatVnd(selectedDayInfo.incomeVnd)}
-                  </strong>
+                  <div>
+                    <div style={{ fontSize: 'calc(11px * var(--zoom-factor))', color: 'var(--ink-secondary)', fontWeight: 700 }}>
+                      Tổng GD
+                    </div>
+                    <strong className="num" style={{ fontSize: 'var(--fs-sub)', color: 'var(--ink-primary)' }}>
+                      {visibleTxs.length} GD
+                    </strong>
+                  </div>
+                  <div
+                    style={{
+                      borderLeft: '1px solid var(--hairline)',
+                      borderRight: '1px solid var(--hairline)',
+                    }}
+                  >
+                    <div style={{ fontSize: 'calc(11px * var(--zoom-factor))', color: 'var(--ink-secondary)', fontWeight: 700 }}>
+                      Thu thực tế
+                    </div>
+                    <strong className="num" style={{ fontSize: 'var(--fs-sub)', color: 'var(--brand-teal)' }}>
+                      {selectedDayInfo.incomeVnd > 0 ? `+${formatVnd(selectedDayInfo.incomeVnd)}` : '0đ'}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 'calc(11px * var(--zoom-factor))', color: 'var(--ink-secondary)', fontWeight: 700 }}>
+                      Chi thực tế
+                    </div>
+                    <strong className="num" style={{ fontSize: 'var(--fs-sub)', color: 'var(--brand-orange)' }}>
+                      {selectedDayInfo.expenseVnd > 0 ? `-${formatVnd(selectedDayInfo.expenseVnd)}` : '0đ'}
+                    </strong>
+                  </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>Chi trong ngày</div>
-                  <strong className="num" style={{ fontSize: 12.5, color: 'var(--brand-orange)' }}>
-                    -{formatVnd(selectedDayInfo.expenseVnd)}
-                  </strong>
-                </div>
-              </div>
+
+                {(selectedDayInfo.creditRepayVnd ?? 0) > 0 && (
+                  <div
+                    className="info-callout"
+                    style={{
+                      marginBottom: 10,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <span>🔄 Hoàn hạn mức thẻ (0đ Thu/Chi):</span>
+                    <strong className="num">⇄ {formatVnd(selectedDayInfo.creditRepayVnd ?? 0)}</strong>
+                  </div>
+                )}
+              </>
             )}
 
             {visibleTxs.length === 0 ? (
@@ -576,7 +611,7 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                 style={{
                   textAlign: 'center',
                   padding: '22px 10px',
-                  fontSize: 12.5,
+                  fontSize: 'var(--fs-sub)',
                   color: 'var(--ink-secondary)',
                 }}
               >
@@ -587,14 +622,22 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             ) : (
               <div className="tx-list">
                 {visibleTxs.map((tx) => {
-                  const emoji =
-                    tx.type === 'TRANSFER'
+                  const isDarkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
+                  const wVis = getWalletVisual(tx.account_kind, tx.account_name, tx.account_id);
+                  const wBg = isDarkTheme ? wVis.bgDark : wVis.bgLight;
+                  const wInk = isDarkTheme ? wVis.inkDark : wVis.inkLight;
+                  const isCcRestore = isCreditLimitRestoreTx(tx);
+                  const isCcPayOut = isCreditCardOutflowTransfer(tx);
+                  const emoji = isCcRestore
+                    ? '🔄'
+                    : tx.type === 'TRANSFER'
                       ? '⇄'
                       : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
+
                   return (
                     <div
                       key={tx.id}
-                      className="tx-item"
+                      className="tx-item with-wallet-strip"
                       role="button"
                       tabIndex={0}
                       style={{ cursor: 'pointer' }}
@@ -603,16 +646,44 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                         if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
                       }}
                     >
-                      <div className="tx-avatar">{emoji}</div>
+                      <div
+                        className="wallet-left-strip"
+                        style={{ background: isCcRestore ? '#0284C7' : wVis.accent }}
+                      />
+                      <div
+                        className="tx-avatar"
+                        style={{
+                          background: isCcRestore ? 'var(--info-bg)' : wBg,
+                          borderColor: isCcRestore ? 'var(--info-border)' : wVis.accent,
+                        }}
+                      >
+                        {emoji}
+                      </div>
                       <div className="tx-main">
-                        <div className="tx-title">{tx.note || tx.counterparty || 'Giao dịch'}</div>
+                        <div className="tx-title">
+                          {isCcRestore
+                            ? tx.note || 'Hoàn hạn mức thẻ tín dụng'
+                            : tx.note || tx.counterparty || 'Giao dịch'}
+                        </div>
                         <div className="tx-sub">
-                          <span>{tx.account_name}</span>
-                          <span>•</span>
+                          <span
+                            className="wallet-badge-pill"
+                            style={{
+                              background: wBg,
+                              color: wInk,
+                              border: `1.5px solid ${wVis.accent}`,
+                            }}
+                          >
+                            {wVis.icon} {tx.account_name}
+                          </span>
                           <span>
-                            {tx.type === 'TRANSFER'
-                              ? 'Chuyển ví (0đ chi)'
-                              : tx.category_name ?? 'Khác'}
+                            {isCcRestore
+                              ? 'Khôi phục HM • 0đ Thu'
+                              : isCcPayOut
+                                ? 'Trả thẻ TD • 0đ Chi'
+                                : tx.type === 'TRANSFER'
+                                  ? 'Chuyển ví (0đ)'
+                                  : tx.category_name ?? 'Khác'}
                           </span>
                           {tx.is_reimbursable === 1 && (
                             <span className="tx-badge reimb">Chi hộ</span>
@@ -620,30 +691,54 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                         </div>
                         {typeof tx.balance_after_vnd === 'number' && (
                           <div
-                            style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
+                            style={{
+                              fontSize: 'calc(11.5px * var(--zoom-factor))',
+                              fontWeight: 600,
+                              color: 'var(--ink-tertiary)',
+                              marginTop: 2,
+                            }}
                             className="num"
                           >
-                            Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
+                            {tx.account_kind === 'CREDIT' ? 'Dư nợ lúc đó:' : 'Dư ví lúc đó:'}{' '}
+                            <strong>
+                              {formatVnd(
+                                tx.account_kind === 'CREDIT'
+                                  ? Math.abs(Math.min(0, tx.balance_after_vnd))
+                                  : tx.balance_after_vnd
+                              )}
+                            </strong>
                           </div>
                         )}
                       </div>
                       <div className="tx-amount-col">
-                        <div className={`tx-amount ${tx.type.toLowerCase()}`}>
+                        <div
+                          className={`tx-amount ${
+                            isCcRestore ? 'credit-repay' : tx.type.toLowerCase()
+                          }`}
+                        >
                           {tx.type === 'EXPENSE'
                             ? `-${formatVnd(tx.net_amount_vnd)}`
                             : tx.type === 'INCOME'
                               ? `+${formatVnd(tx.net_amount_vnd)}`
-                              : tx.note && /^(?:Nhận từ|Cộng hạn mức|Đã thanh toán dư nợ)/i.test(tx.note)
-                                ? `+${formatVnd(tx.amount_vnd)}`
-                                : tx.note && /^(?:Chuyển sang|Trả\/Nạp thẻ|Trả sao kê)/i.test(tx.note)
-                                  ? `-${formatVnd(tx.amount_vnd)}`
-                                  : formatVnd(tx.amount_vnd)}
+                              : isCcRestore || isCcPayOut
+                                ? `⇄ ${formatVnd(tx.amount_vnd)}`
+                                : tx.note && /^Nhận từ/i.test(tx.note)
+                                  ? `+${formatVnd(tx.amount_vnd)}`
+                                  : tx.note && /^Chuyển sang/i.test(tx.note)
+                                    ? `-${formatVnd(tx.amount_vnd)}`
+                                    : `⇄ ${formatVnd(tx.amount_vnd)}`}
                         </div>
                         {tx.net_amount_vnd < tx.amount_vnd && tx.type !== 'TRANSFER' && (
                           <div className="tx-gross-strike">{formatVnd(tx.amount_vnd)}</div>
                         )}
-                        <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
-                          {formatShortDateTime(tx.occurred_at)} · ✎
+                        <div
+                          style={{
+                            fontSize: 'calc(11.5px * var(--zoom-factor))',
+                            fontWeight: 600,
+                            color: isCcRestore ? 'var(--info-ink)' : 'var(--ink-tertiary)',
+                          }}
+                        >
+                          {isCcRestore ? 'Hạn mức · ✎' : `${formatShortDateTime(tx.occurred_at)} · ✎`}
                         </div>
                       </div>
                     </div>

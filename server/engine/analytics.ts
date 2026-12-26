@@ -105,6 +105,8 @@ export interface CalendarDayStat {
   expenseVnd: number;
   netVnd: number;
   txCount: number;
+  creditRepayVnd: number;
+  transferCount: number;
 }
 
 export interface MonthlyTrendPoint {
@@ -275,6 +277,8 @@ export function computeMonthlyStatsAndCalendar(
       expenseVnd: 0,
       netVnd: 0,
       txCount: 0,
+      creditRepayVnd: 0,
+      transferCount: 0,
     });
   }
 
@@ -290,6 +294,16 @@ export function computeMonthlyStatsAndCalendar(
 
     if (type === 'TRANSFER') {
       totalTransferVnd += grossAmt;
+      if (dayBucket) {
+        dayBucket.transferCount += 1;
+        const noteStr = String(r.note ?? '');
+        const isCreditLimitRestore =
+          String(r.account_kind) === 'CREDIT' ||
+          /^(?:Cộng hạn mức|Hoàn hạn mức|Đã thanh toán dư nợ)/i.test(noteStr);
+        if (isCreditLimitRestore) {
+          dayBucket.creditRepayVnd += grossAmt;
+        }
+      }
       continue;
     }
 

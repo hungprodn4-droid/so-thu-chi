@@ -16,14 +16,17 @@ import {
 } from './lib/api.ts';
 import {
   applyBrandColor,
-  applyFontScale,
   applyTheme,
+  applyUiStyle,
+  applyUiZoom,
   getStoredBrandColor,
-  getStoredFontScale,
   getStoredTheme,
+  getStoredUiStyle,
+  getStoredUiZoom,
   type BrandColor,
-  type FontScaleMode,
   type ThemeMode,
+  type UiStyle,
+  type UiZoomPercent,
 } from './lib/theme.ts';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { ConnectAndSimulatorPage } from './pages/ConnectAndSimulatorPage.tsx';
@@ -117,8 +120,9 @@ export const App: React.FC = () => {
   );
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
+  const [uiStyle, setUiStyle] = useState<UiStyle>(() => getStoredUiStyle());
   const [brandColor, setBrandColor] = useState<BrandColor>(() => getStoredBrandColor());
-  const [fontScale, setFontScale] = useState<FontScaleMode>(() => getStoredFontScale());
+  const [uiZoom, setUiZoom] = useState<UiZoomPercent>(() => getStoredUiZoom());
   const [quickAddTrigger, setQuickAddTrigger] = useState(0);
 
   const handleToggleTheme = useCallback(() => {
@@ -129,14 +133,19 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleSelectUiStyle = useCallback((next: UiStyle) => {
+    setUiStyle(next);
+    applyUiStyle(next);
+  }, []);
+
   const handleSelectBrandColor = useCallback((next: BrandColor) => {
     setBrandColor(next);
     applyBrandColor(next);
   }, []);
 
-  const handleSelectFontScale = useCallback((next: FontScaleMode) => {
-    setFontScale(next);
-    applyFontScale(next);
+  const handleSelectUiZoom = useCallback((next: UiZoomPercent) => {
+    setUiZoom(next);
+    applyUiZoom(next);
   }, []);
 
   const handleOpenQuickAddFromNav = useCallback(() => {
@@ -394,11 +403,13 @@ export const App: React.FC = () => {
             activeWorkspaceId={activeWorkspace?.id}
             activeWorkspaceName={activeWorkspace?.name}
             theme={theme}
+            uiStyle={uiStyle}
             brandColor={brandColor}
-            fontScale={fontScale}
+            uiZoom={uiZoom}
             onToggleTheme={handleToggleTheme}
+            onSelectUiStyle={handleSelectUiStyle}
             onSelectBrandColor={handleSelectBrandColor}
-            onSelectFontScale={handleSelectFontScale}
+            onSelectUiZoom={handleSelectUiZoom}
             onOpenBudget={() => setActiveTab('plan')}
             onUserUpdated={setUser}
             onRefreshFinance={() => loadFinanceData(activeWorkspace?.id)}
