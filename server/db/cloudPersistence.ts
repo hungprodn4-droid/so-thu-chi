@@ -19,6 +19,7 @@ let lastSyncedHash: string | null = null;
 let lastSyncedAt: string | null = null;
 let lastSizeBytes: number | null = null;
 let lastError: string | null = null;
+let restoreFailed = false;
 let dirty = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let inflightFlush: Promise<void> | null = null;
@@ -93,6 +94,7 @@ export async function restoreFromCloudIfNeeded(): Promise<boolean> {
     if (res.rows.length === 0) {
       console.log('[CloudDB] Đã kết nối PostgreSQL mây (chưa có bản lưu cũ, sẽ tự lưu từ bây giờ).');
       lastError = null;
+      restoreFailed = false;
       return false;
     }
 
@@ -121,6 +123,7 @@ export async function restoreFromCloudIfNeeded(): Promise<boolean> {
     lastSyncedAt = new Date(row.updated_at).toISOString();
     lastSizeBytes = row.db_gzip.length;
     lastError = null;
+    restoreFailed = false;
 
     console.log(
       `[CloudDB] Đã khôi phục dữ liệu từ PostgreSQL mây (rev=${row.revision}, ${(
@@ -129,6 +132,7 @@ export async function restoreFromCloudIfNeeded(): Promise<boolean> {
     );
     return true;
   } catch (err) {
+    restoreFailed = true;
     lastError = err instanceof Error ? err.message : String(err);
     console.error('[CloudDB] Lỗi khôi phục từ PostgreSQL:', lastError);
     return false;
@@ -138,6 +142,10 @@ export async function restoreFromCloudIfNeeded(): Promise<boolean> {
 async function performBackup(): Promise<void> {
   const p = getPool();
   if (!p) return;
+  if (restoreFailed) {
+    console.error('[CloudDB] Từ chối ghi đè bản lưu mây vì khôi phục khởi động trước đó bị lỗi.');
+    return;
+  }
 
   const tmpPath = path.join(
     os.tmpdir(),
@@ -146,6 +154,21 @@ async function performBackup(): Promise<void> {
 
   try {
     const db = getDb();
+    const userCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as
+      | { cnt: number }
+      | undefined;
+    if ((userCountRow?.cnt ?? 0) === 0) {
+      await ensureSnapshotTable(p);
+      const existingCloud = await p.query('SELECT 1 FROM so_thu_chi_state WHERE id = $1 LIMIT 1', [
+        'primary',
+      ]);
+      if (existingCloud.rows.length > 0) {
+        console.warn('[CloudDB] Bỏ qua ghi đè vì SQLite cục bộ đang trống (0 người dùng) trong khi cloud đã có dữ liệu.');
+        dirty = false;
+        return;
+      }
+    }
+
     await db.backup(tmpPath);
     const rawBytes = fs.readFileSync(tmpPath);
     const gzipped = zlib.gzipSync(rawBytes, { level: 6 });
