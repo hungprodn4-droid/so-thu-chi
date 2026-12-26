@@ -54,8 +54,11 @@ export const TransactionEditSheet: React.FC<TransactionEditSheetProps> = ({
   const [learnRule, setLearnRule] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Inline "+ Danh mục" creator inside Transaction Edit Sheet
-  const [showNewCatSheet, setShowNewCatSheet] = useState(false);
+  // Inline "+ Danh mục" / "✏️ Sửa danh mục" inside Transaction Edit Sheet
+  const [catSheet, setCatSheet] = useState<{ open: boolean; category: Category | null }>({
+    open: false,
+    category: null,
+  });
 
   // Inline 1-tap "Thu tiền bạn trả" inside Chi hộ transaction
   const [showRecordRefund, setShowRecordRefund] = useState(false);
@@ -309,20 +312,38 @@ export const TransactionEditSheet: React.FC<TransactionEditSheetProps> = ({
                   <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                     Danh mục:
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowNewCatSheet(true)}
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--brand-orange)',
-                      fontWeight: 700,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 3,
-                    }}
-                  >
-                    <Plus size={13} /> Tạo danh mục mới
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {(() => {
+                      const activeCat = matchingCategories.find((c) => c.id === categoryId);
+                      return activeCat ? (
+                        <button
+                          type="button"
+                          onClick={() => setCatSheet({ open: true, category: activeCat })}
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--ink-primary)',
+                            fontWeight: 700,
+                          }}
+                        >
+                          ✏️ Sửa &ldquo;{activeCat.name}&rdquo;
+                        </button>
+                      ) : null;
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => setCatSheet({ open: true, category: null })}
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--brand-orange)',
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                      }}
+                    >
+                      <Plus size={13} /> Tạo mới
+                    </button>
+                  </div>
                 </div>
 
                 <div
@@ -684,15 +705,17 @@ export const TransactionEditSheet: React.FC<TransactionEditSheetProps> = ({
         </div>
       </div>
 
-      {showNewCatSheet && (
+      {catSheet.open && (
         <CategoryManagerSheet
           workspaceId={transaction.workspace_id}
+          initialCategory={catSheet.category}
           defaultKind={txType === 'INCOME' ? 'INCOME' : 'EXPENSE'}
-          onClose={() => setShowNewCatSheet(false)}
-          onSaved={async (created) => {
+          canDelete={Boolean(catSheet.category) && matchingCategories.length > 1}
+          onClose={() => setCatSheet({ open: false, category: null })}
+          onSaved={async (saved) => {
             await onSaved();
-            if (created) {
-              setCategoryId(created.id);
+            if (saved) {
+              setCategoryId(saved.id);
             }
           }}
           onNotify={onNotify}

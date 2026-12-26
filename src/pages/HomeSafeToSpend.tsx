@@ -73,9 +73,12 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     null | 'EASY_ADD' | 'WALLETS' | 'CASH_RECONCILE' | 'WORKSPACES'
   >(null);
 
-  // Transaction Edit & Inline Category Create state
+  // Transaction Edit & Inline Category Create/Edit state
   const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
-  const [creatingCatInEasyAdd, setCreatingCatInEasyAdd] = useState(false);
+  const [catSheetInEasyAdd, setCatSheetInEasyAdd] = useState<{
+    open: boolean;
+    category: Category | null;
+  }>({ open: false, category: null });
 
   // Easy Add Sheet state (supports EXPENSE, INCOME, and TRANSFER!)
   const [manualDir, setManualDir] = useState<'EXPENSE' | 'INCOME' | 'TRANSFER'>('EXPENSE');
@@ -966,6 +969,39 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   </div>
                 ) : (
                   <>
+                    {(() => {
+                      const activeManualCat =
+                        wsCatsForManual.find((c) => c.id === manualCatId) ?? wsCatsForManual[0];
+                      return (
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginBottom: -2,
+                          }}
+                        >
+                          <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                            Chọn danh mục:
+                          </span>
+                          {activeManualCat && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCatSheetInEasyAdd({ open: true, category: activeManualCat })
+                              }
+                              style={{
+                                fontSize: 12,
+                                color: 'var(--brand-orange)',
+                                fontWeight: 700,
+                              }}
+                            >
+                              ✏️ Sửa &ldquo;{activeManualCat.name}&rdquo;
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <div
                       style={{
                         display: 'grid',
@@ -1014,7 +1050,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                       {/* Inline + Danh mục tile right inside Easy Add! */}
                       <button
                         type="button"
-                        onClick={() => setCreatingCatInEasyAdd(true)}
+                        onClick={() => setCatSheetInEasyAdd({ open: true, category: null })}
                         style={{
                           padding: '8px 4px',
                           borderRadius: 10,
@@ -1502,16 +1538,18 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
         />
       )}
 
-      {/* Inline Category Creator from Easy Add */}
-      {creatingCatInEasyAdd && (
+      {/* Inline Category Creator / Editor from Easy Add */}
+      {catSheetInEasyAdd.open && (
         <CategoryManagerSheet
           workspaceId={summary.workspaceId}
+          initialCategory={catSheetInEasyAdd.category}
           defaultKind={manualDir === 'INCOME' ? 'INCOME' : 'EXPENSE'}
-          onClose={() => setCreatingCatInEasyAdd(false)}
-          onSaved={async (created) => {
+          canDelete={Boolean(catSheetInEasyAdd.category) && wsCatsForManual.length > 1}
+          onClose={() => setCatSheetInEasyAdd({ open: false, category: null })}
+          onSaved={async (saved) => {
             await onRefresh();
-            if (created) {
-              setManualCatId(created.id);
+            if (saved) {
+              setManualCatId(saved.id);
             }
           }}
           onNotify={onNotify}
