@@ -2,11 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Download,
   Link2,
+  Pencil,
   Trash2,
   Unlink,
   Wallet,
 } from 'lucide-react';
 import { MoneyInput } from '../components/MoneyInput.tsx';
+import { TransactionEditSheet } from '../components/TransactionEditSheet.tsx';
 import {
   apiFetch,
   formatShortDateTime,
@@ -15,6 +17,7 @@ import {
 } from '../lib/api.ts';
 import type {
   Account,
+  Category,
   ReimbursementLinkItem,
   TransactionItem,
 } from '../types.ts';
@@ -23,6 +26,7 @@ interface LedgerAndReimbursePageProps {
   workspaceId: string;
   workspaceName: string;
   accounts: Account[];
+  categories: Category[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -31,6 +35,7 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
   workspaceId,
   workspaceName,
   accounts,
+  categories,
   onRefresh,
   onNotify,
 }) => {
@@ -38,6 +43,7 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [links, setLinks] = useState<ReimbursementLinkItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
   // Quick Cash Reconcile state
   const cashAccount = accounts.find(
@@ -378,6 +384,16 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
                     <button
                       type="button"
                       className="tx-badge"
+                      onClick={() => setEditingTx(tx)}
+                      title="Sửa giao dịch"
+                    >
+                      <Pencil size={11} />
+                      &nbsp;Sửa
+                    </button>
+
+                    <button
+                      type="button"
+                      className="tx-badge"
                       onClick={() => void handleDeleteTx(tx.id)}
                       title="Xóa giao dịch"
                     >
@@ -429,6 +445,22 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
         )}
       </section>
 
+      {/* Full Transaction Edit Sheet (supports 1-tap "Thu tiền bạn trả" too!) */}
+      {editingTx && (
+        <TransactionEditSheet
+          transaction={editingTx}
+          accounts={accounts}
+          categories={categories}
+          reimbursementLinks={links}
+          candidateRefunds={candidateIncomeRefunds}
+          onClose={() => setEditingTx(null)}
+          onSaved={async () => {
+            await Promise.all([loadTransactions(), onRefresh()]);
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* Attach Friend Refund Modal */}
       {linkingExpense && (
         <div className="modal-backdrop" onClick={() => setLinkingExpense(null)}>
@@ -443,8 +475,7 @@ export const LedgerAndReimbursePage: React.FC<LedgerAndReimbursePageProps> = ({
             <div className="form-stack">
               {candidateIncomeRefunds.length === 0 ? (
                 <div style={{ fontSize: 13, color: 'var(--ink-secondary)', padding: '8px 0' }}>
-                  Chưa có giao dịch Thu nào còn dư để gắn. Bạn có thể nhập nhanh VD:{' '}
-                  <code>"Nam chuyển trả tiền ăn 250k vcb"</code> ở màn hình chính trước.
+                  Chưa có giao dịch Thu nào còn dư để gắn. Bạn có thể bấm nút <strong>Sửa</strong> ngay trên khoản Chi hộ để dùng tính năng <strong>💸 Ghi nhận bạn đã trả tiền</strong> 1 chạm!
                 </div>
               ) : (
                 candidateIncomeRefunds.map((inc) => (

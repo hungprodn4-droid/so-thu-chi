@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CategoryManagerSheet } from '../components/CategoryManagerSheet.tsx';
 import { MoneyInput } from '../components/MoneyInput.tsx';
 import { apiFetch, formatVnd } from '../lib/api.ts';
+import { resolveCategoryEmoji } from '../lib/categoryIcons.ts';
 import type {
   AutoRule,
   Category,
@@ -20,22 +22,6 @@ interface PlanningAndSinkingFundsPageProps {
   onNotify: (msg: string) => void;
 }
 
-const CAT_EMOJI: Record<string, string> = {
-  food: '🍜',
-  coffee: '☕',
-  transport: '⛽',
-  housing: '🏠',
-  groceries: '🛒',
-  shopping: '🛍️',
-  health: '💊',
-  subscriptions: '📺',
-  social: '🎁',
-  petty_cash: '🪙',
-  other_expense: '🧾',
-  biz_ops: '📦',
-  biz_ads: '📣',
-};
-
 export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPageProps> = ({
   workspace,
   summary,
@@ -46,10 +32,13 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<'LIMITS' | 'FUNDS'>('LIMITS');
+  const [catKindFilter, setCatKindFilter] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
 
-  // Inline edit for a single category limit (eliminates wall of open inputs!)
-  const [editingCat, setEditingCat] = useState<Category | null>(null);
-  const [editCatBudget, setEditCatBudget] = useState('');
+  // Full Category Create / Edit / Delete modal state
+  const [categoryModal, setCategoryModal] = useState<{
+    open: boolean;
+    category: Category | null;
+  }>({ open: false, category: null });
 
   // Clean bottom sheet for adding a Fixed Bill / Sinking Fund
   const [showAddFund, setShowAddFund] = useState(false);
@@ -65,6 +54,11 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
   const wsExpenseCategories = categories.filter(
     (c) => c.workspace_id === workspace.id && c.kind === 'EXPENSE'
   );
+  const wsIncomeCategories = categories.filter(
+    (c) => c.workspace_id === workspace.id && c.kind === 'INCOME'
+  );
+  const visibleCategories =
+    catKindFilter === 'EXPENSE' ? wsExpenseCategories : wsIncomeCategories;
   const wsRules = autoRules.filter((r) => r.workspace_id === workspace.id);
 
   const totalBudgetVnd = wsExpenseCategories.reduce(
@@ -80,23 +74,6 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
   const alertByCatId = new Map(
     (summary?.burnRateAlerts ?? []).map((a) => [a.categoryId, a])
   );
-
-  const handleSaveCategoryBudget = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCat) return;
-    const val = Number.parseInt(editCatBudget.replace(/[^\d]/g, ''), 10) || 0;
-    try {
-      await apiFetch(`/api/finance/categories/${editingCat.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ monthlyBudgetVnd: val }),
-      });
-      setEditingCat(null);
-      await onRefresh();
-      onNotify(`Đã lưu hạn mức ${editingCat.name}: ${formatVnd(val)}/tháng.`);
-    } catch {
-      onNotify('Lỗi cập nhật hạn mức.');
-    }
-  };
 
   const handleCreateCommitment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,7 +177,7 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
           style={{ height: 36, borderRadius: 9, fontSize: 13 }}
           onClick={() => setSubTab('LIMITS')}
         >
-          🎯 Hạn mức chi ({wsExpenseCategories.length})
+          🗂️ Danh mục &amp; Trần ({wsExpenseCategories.length + wsIncomeCategories.length})
         </button>
         <button
           id="budget-subtab-funds"
@@ -213,16 +190,61 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
         </button>
       </div>
 
-      {/* Sub-tab 1: Clean Category Limits List */}
+      {/* Sub-tab 1: Full Category Management (Create, Edit Name/Icon/Color/Budget, Delete) */}
       {subTab === 'LIMITS' && (
         <section className="surface-card" style={{ marginBottom: 0 }}>
-          <div className="section-heading" style={{ marginBottom: 6 }}>
-            <span>Hạn mức từng hạng mục</span>
-            <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>Chạm để đặt mức trần</span>
+          <div className="section-heading" style={{ marginBottom: 10 }}>
+            <span>Quản lý Danh mục &amp; Hạn mức</span>
+            <button
+              id="open-add-category-btn"
+              type="button"
+              className="primary-btn"
+              style={{ height: 32, padding: '0 12px', fontSize: 12.5 }}
+              onClick={() => setCategoryModal({ open: true, category: null })}
+            >
+              <Plus size={14} /> Thêm danh mục
+            </button>
+          </div>
+
+          {/* Switch between Expense categories & Income categories */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 6,
+              background: 'var(--bg-subtle)',
+              padding: 4,
+              borderRadius: 10,
+              marginBottom: 10,
+            }}
+          >
+            <button
+              id="cat-filter-expense-btn"
+              type="button"
+              className={catKindFilter === 'EXPENSE' ? 'primary-btn' : 'secondary-btn'}
+              style={{ height: 32, fontSize: 12.5, borderRadius: 8 }}
+              onClick={() => setCatKindFilter('EXPENSE')}
+            >
+              Khoản Chi ({wsExpenseCategories.length})
+            </button>
+            <button
+              id="cat-filter-income-btn"
+              type="button"
+              className={catKindFilter === 'INCOME' ? 'primary-btn' : 'secondary-btn'}
+              style={{
+                height: 32,
+                fontSize: 12.5,
+                borderRadius: 8,
+                ...(catKindFilter === 'INCOME' ? { background: 'var(--brand-teal)' } : {}),
+              }}
+              onClick={() => setCatKindFilter('INCOME')}
+            >
+              Khoản Thu ({wsIncomeCategories.length})
+            </button>
           </div>
 
           <div className="tx-list">
-            {wsExpenseCategories.map((cat) => {
+            {visibleCategories.map((cat) => {
               const alert = alertByCatId.get(cat.id);
               const pct = alert ? Math.min(100, alert.spentPercent) : 0;
               return (
@@ -236,14 +258,48 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
                       gap: 10,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                      <div className="tx-avatar">{CAT_EMOJI[cat.slug] ?? '🧾'}</div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        minWidth: 0,
+                        cursor: 'pointer',
+                        flex: 1,
+                      }}
+                      onClick={() => setCategoryModal({ open: true, category: cat })}
+                    >
+                      <div
+                        className="tx-avatar"
+                        style={{
+                          border: `1.5px solid ${cat.color || 'var(--hairline)'}`,
+                        }}
+                      >
+                        {resolveCategoryEmoji(cat.icon, cat.slug)}
+                      </div>
                       <div style={{ minWidth: 0 }}>
-                        <div className="tx-title">{cat.name}</div>
+                        <div
+                          className="tx-title"
+                          style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                        >
+                          <span>{cat.name}</span>
+                          <span
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: '50%',
+                              background: cat.color || '#EE4D2D',
+                              display: 'inline-block',
+                              flexShrink: 0,
+                            }}
+                          />
+                        </div>
                         <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }} className="num">
-                          {cat.monthly_budget_vnd > 0
-                            ? `Trần: ${formatVnd(cat.monthly_budget_vnd)}/tháng`
-                            : 'Chưa đặt hạn mức'}
+                          {cat.kind === 'EXPENSE'
+                            ? cat.monthly_budget_vnd > 0
+                              ? `Trần: ${formatVnd(cat.monthly_budget_vnd)}/tháng`
+                              : 'Chưa đặt hạn mức • Chạm để sửa'
+                            : 'Danh mục khoản thu • Chạm để sửa'}
                         </div>
                       </div>
                     </div>
@@ -252,12 +308,7 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
                       type="button"
                       className="secondary-btn"
                       style={{ height: 30, padding: '0 10px', fontSize: 12, flexShrink: 0 }}
-                      onClick={() => {
-                        setEditingCat(cat);
-                        setEditCatBudget(
-                          cat.monthly_budget_vnd > 0 ? String(cat.monthly_budget_vnd) : ''
-                        );
-                      }}
+                      onClick={() => setCategoryModal({ open: true, category: cat })}
                     >
                       <Pencil size={12} /> Sửa
                     </button>
@@ -422,35 +473,25 @@ export const PlanningAndSinkingFundsPage: React.FC<PlanningAndSinkingFundsPagePr
         )}
       </section>
 
-      {/* Bottom Sheet: Edit Category Limit */}
-      {editingCat && (
-        <div className="modal-backdrop" onClick={() => setEditingCat(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <form className="form-stack" onSubmit={handleSaveCategoryBudget}>
-              <div className="section-heading">
-                <span>
-                  {CAT_EMOJI[editingCat.slug] ?? '🧾'} Hạn mức {editingCat.name}
-                </span>
-                <button type="button" onClick={() => setEditingCat(null)}>
-                  ✕
-                </button>
-              </div>
-              <label style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                Số tiền tối đa mỗi tháng (để trống hoặc 0 để tắt cảnh báo)
-              </label>
-              <MoneyInput
-                id="edit-cat-budget-input"
-                placeholder="VD: 3,000,000"
-                value={editCatBudget}
-                onValueChange={setEditCatBudget}
-                autoFocus
-              />
-              <button type="submit" className="primary-btn">
-                Lưu hạn mức
-              </button>
-            </form>
-          </div>
-        </div>
+      {/* Bottom Sheet: Create / Edit / Delete Category */}
+      {categoryModal.open && (
+        <CategoryManagerSheet
+          workspaceId={workspace.id}
+          initialCategory={categoryModal.category}
+          defaultKind={catKindFilter}
+          canDelete={
+            categoryModal.category
+              ? (categoryModal.category.kind === 'EXPENSE'
+                  ? wsExpenseCategories.length
+                  : wsIncomeCategories.length) > 1
+              : false
+          }
+          onClose={() => setCategoryModal({ open: false, category: null })}
+          onSaved={async () => {
+            await onRefresh();
+          }}
+          onNotify={onNotify}
+        />
       )}
 
       {/* Bottom Sheet: Add Fixed Bill / Sinking Fund */}

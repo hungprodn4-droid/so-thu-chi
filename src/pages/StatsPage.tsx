@@ -1,39 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { TransactionEditSheet } from '../components/TransactionEditSheet.tsx';
 import {
   apiFetch,
   formatShortDateTime,
   formatVnd,
   getStoredToken,
 } from '../lib/api.ts';
-import type { CategoryStatItem, MonthlyStatsResponse } from '../types.ts';
+import { resolveCategoryEmoji } from '../lib/categoryIcons.ts';
+import type {
+  Account,
+  Category,
+  CategoryStatItem,
+  MonthlyStatsResponse,
+  ReimbursementLinkItem,
+  TransactionItem,
+} from '../types.ts';
 
 interface StatsPageProps {
   workspaceId: string;
   workspaceName: string;
+  accounts: Account[];
+  categories: Category[];
+  reimbursementLinks?: ReimbursementLinkItem[];
+  onRefreshFinance: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
-
-const CAT_EMOJI: Record<string, string> = {
-  food: '🍜',
-  coffee: '☕',
-  transport: '⛽',
-  housing: '🏠',
-  groceries: '🛒',
-  shopping: '🛍️',
-  health: '💊',
-  subscriptions: '📺',
-  social: '🎁',
-  petty_cash: '🪙',
-  other_expense: '🧾',
-  salary: '💰',
-  side_income: '📈',
-  biz_ops: '📦',
-  biz_ads: '📣',
-  biz_revenue: '💵',
-  custodial_out: '📤',
-  custodial_in: '📥',
-};
 
 const WEEKDAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
@@ -133,6 +125,10 @@ const DonutChart: React.FC<{ items: CategoryStatItem[]; totalVnd: number; label:
 export const StatsPage: React.FC<StatsPageProps> = ({
   workspaceId,
   workspaceName,
+  accounts,
+  categories,
+  reimbursementLinks = [],
+  onRefreshFinance,
   onNotify,
 }) => {
   const [monthKey, setMonthKey] = useState<string>(getCurrentVnMonthKey);
@@ -141,6 +137,7 @@ export const StatsPage: React.FC<StatsPageProps> = ({
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [chartMode, setChartMode] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
   const [activeView, setActiveView] = useState<'CALENDAR' | 'CHARTS'>('CALENDAR');
+  const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
 
   const loadStats = useCallback(async () => {
     setLoading(true);
@@ -149,12 +146,12 @@ export const StatsPage: React.FC<StatsPageProps> = ({
         `/api/finance/stats?workspaceId=${encodeURIComponent(workspaceId)}&month=${encodeURIComponent(monthKey)}`
       );
       setStats(res.stats);
-      // Auto-select today if viewing current month, otherwise clear so whole month shows cleanly
-      if (res.stats.todayVnDate.startsWith(res.stats.monthKey)) {
-        setSelectedDate(res.stats.todayVnDate);
-      } else {
-        setSelectedDate(null);
-      }
+      setSelectedDate((prev) => {
+        if (prev && prev.startsWith(res.stats.monthKey)) return prev;
+        return res.stats.todayVnDate.startsWith(res.stats.monthKey)
+          ? res.stats.todayVnDate
+          : null;
+      });
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể tải thống kê.');
     } finally {
@@ -486,9 +483,19 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                   const emoji =
                     tx.type === 'TRANSFER'
                       ? '⇄'
-                      : CAT_EMOJI[tx.category_slug ?? ''] ?? '🧾';
+                      : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
                   return (
-                    <div key={tx.id} className="tx-item">
+                    <div
+                      key={tx.id}
+                      className="tx-item"
+                      role="button"
+                      tabIndex={0}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setEditingTx(tx)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                      }}
+                    >
                       <div className="tx-avatar">{emoji}</div>
                       <div className="tx-main">
                         <div className="tx-title">{tx.note || tx.counterparty || 'Giao dịch'}</div>
@@ -500,6 +507,9 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                               ? 'Chuyển ví (0đ chi)'
                               : tx.category_name ?? 'Khác'}
                           </span>
+                          {tx.is_reimbursable === 1 && (
+                            <span className="tx-badge reimb">Chi hộ</span>
+                          )}
                         </div>
                         {typeof tx.balance_after_vnd === 'number' && (
                           <div
@@ -518,8 +528,11 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                               ? `+${formatVnd(tx.net_amount_vnd)}`
                               : formatVnd(tx.amount_vnd)}
                         </div>
+                        {tx.net_amount_vnd < tx.amount_vnd && tx.type !== 'TRANSFER' && (
+                          <div className="tx-gross-strike">{formatVnd(tx.amount_vnd)}</div>
+                        )}
                         <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
-                          {formatShortDateTime(tx.occurred_at)}
+                          {formatShortDateTime(tx.occurred_at)} · ✎
                         </div>
                       </div>
                     </div>
@@ -587,7 +600,7 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                       }}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                        <span>{CAT_EMOJI[cat.slug] ?? '🧾'}</span>
+                        <span>{resolveCategoryEmoji(cat.icon, cat.slug)}</span>
                         <span>{cat.name}</span>
                         <span style={{ fontSize: 11, color: 'var(--ink-tertiary)', fontWeight: 500 }}>
                           ({cat.count} GD • {cat.percent}%)
@@ -701,14 +714,29 @@ export const StatsPage: React.FC<StatsPageProps> = ({
               </div>
               <div className="tx-list">
                 {stats.topExpenses.map((tx) => (
-                  <div key={tx.id} className="tx-item">
-                    <div className="tx-avatar">{CAT_EMOJI[tx.category_slug ?? ''] ?? '🧾'}</div>
+                  <div
+                    key={tx.id}
+                    className="tx-item"
+                    role="button"
+                    tabIndex={0}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => setEditingTx(tx)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                    }}
+                  >
+                    <div className="tx-avatar">
+                      {resolveCategoryEmoji(tx.category_icon, tx.category_slug)}
+                    </div>
                     <div className="tx-main">
                       <div className="tx-title">{tx.note || tx.counterparty || 'Khoản chi'}</div>
                       <div className="tx-sub">
                         <span>{tx.account_name}</span>
                         <span>•</span>
                         <span>{tx.category_name ?? 'Khác'}</span>
+                        {tx.is_reimbursable === 1 && (
+                          <span className="tx-badge reimb">Chi hộ</span>
+                        )}
                       </div>
                       {typeof tx.balance_after_vnd === 'number' && (
                         <div
@@ -721,8 +749,11 @@ export const StatsPage: React.FC<StatsPageProps> = ({
                     </div>
                     <div className="tx-amount-col">
                       <div className="tx-amount expense">-{formatVnd(tx.net_amount_vnd)}</div>
+                      {tx.net_amount_vnd < tx.amount_vnd && (
+                        <div className="tx-gross-strike">{formatVnd(tx.amount_vnd)}</div>
+                      )}
                       <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
-                        {formatShortDateTime(tx.occurred_at)}
+                        {formatShortDateTime(tx.occurred_at)} · ✎
                       </div>
                     </div>
                   </div>
@@ -732,6 +763,24 @@ export const StatsPage: React.FC<StatsPageProps> = ({
           )}
         </>
       ) : null}
+
+      {/* Edit / Delete Transaction Sheet directly from StatsPage */}
+      {editingTx && (
+        <TransactionEditSheet
+          transaction={editingTx}
+          accounts={accounts}
+          categories={categories}
+          reimbursementLinks={reimbursementLinks}
+          candidateRefunds={(stats?.transactions ?? []).filter(
+            (t) => t.type === 'INCOME' && t.net_amount_vnd > 0
+          )}
+          onClose={() => setEditingTx(null)}
+          onSaved={async () => {
+            await Promise.all([loadStats(), onRefreshFinance()]);
+          }}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 };

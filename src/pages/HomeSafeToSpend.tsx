@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Mic, MicOff } from 'lucide-react';
+import { Mic, MicOff, Plus } from 'lucide-react';
+import { CategoryManagerSheet } from '../components/CategoryManagerSheet.tsx';
 import { MoneyInput } from '../components/MoneyInput.tsx';
+import { TransactionEditSheet } from '../components/TransactionEditSheet.tsx';
 import {
   apiFetch,
   enqueueOfflineQuickAdd,
@@ -8,9 +10,11 @@ import {
   formatVnd,
   getStoredToken,
 } from '../lib/api.ts';
+import { resolveCategoryEmoji } from '../lib/categoryIcons.ts';
 import type {
   Account,
   Category,
+  ReimbursementLinkItem,
   SafeToSpendSummary,
   TransactionItem,
   Workspace,
@@ -22,6 +26,7 @@ interface HomeSafeToSpendProps {
   accounts: Account[];
   categories: Category[];
   recentTransactions: TransactionItem[];
+  reimbursementLinks?: ReimbursementLinkItem[];
   initialSharedText?: string;
   onSelectWorkspace: (wsId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -33,33 +38,13 @@ interface HomeSafeToSpendProps {
   onNotify: (msg: string) => void;
 }
 
-const CAT_EMOJI: Record<string, string> = {
-  food: '🍜',
-  coffee: '☕',
-  transport: '⛽',
-  housing: '🏠',
-  groceries: '🛒',
-  shopping: '🛍️',
-  health: '💊',
-  subscriptions: '📺',
-  social: '🎁',
-  petty_cash: '🪙',
-  other_expense: '🧾',
-  salary: '💰',
-  side_income: '📈',
-  biz_ops: '📦',
-  biz_ads: '📣',
-  biz_revenue: '💵',
-  custodial_out: '📤',
-  custodial_in: '📥',
-};
-
 export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   summary,
   workspaces,
   accounts,
   categories,
   recentTransactions,
+  reimbursementLinks = [],
   initialSharedText,
   onSelectWorkspace,
   onRefresh,
@@ -80,12 +65,17 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
     null | 'EASY_ADD' | 'WALLETS' | 'CASH_RECONCILE' | 'WORKSPACES'
   >(null);
 
-  // Easy Add Sheet state
-  const [manualDir, setManualDir] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
+  // Transaction Edit & Inline Category Create state
+  const [editingTx, setEditingTx] = useState<TransactionItem | null>(null);
+  const [creatingCatInEasyAdd, setCreatingCatInEasyAdd] = useState(false);
+
+  // Easy Add Sheet state (supports EXPENSE, INCOME, and TRANSFER!)
+  const [manualDir, setManualDir] = useState<'EXPENSE' | 'INCOME' | 'TRANSFER'>('EXPENSE');
   const [manualAmount, setManualAmount] = useState('');
   const [manualNote, setManualNote] = useState('');
-  const [manualCatSlug, setManualCatSlug] = useState('food');
+  const [manualCatId, setManualCatId] = useState('');
   const [manualAccId, setManualAccId] = useState('');
+  const [manualToAccId, setManualToAccId] = useState('');
   const [manualReimb, setManualReimb] = useState(false);
 
   // Cash Reconcile & Wallet Editor state
@@ -114,6 +104,28 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
   }, [cashAccount?.id, cashAccount?.balance_vnd]);
 
   const isPersonal = summary.workspaceType === 'PERSONAL';
+
+  const openEasyAddWithMode = (
+    mode: 'EXPENSE' | 'INCOME' | 'TRANSFER',
+    precheckReimb = false
+  ) => {
+    setManualDir(mode);
+    setManualReimb(precheckReimb);
+    const firstAcc = cashAccount?.id ?? wsAccounts[0]?.id ?? '';
+    setManualAccId(firstAcc);
+    const secondAcc =
+      wsAccounts.find((a) => a.id !== firstAcc)?.id ??
+      accounts.find((a) => a.id !== firstAcc)?.id ??
+      '';
+    setManualToAccId(secondAcc);
+    if (mode !== 'TRANSFER') {
+      const matching = categories.filter(
+        (c) => c.workspace_id === summary.workspaceId && c.kind === mode
+      );
+      setManualCatId(matching[0]?.id ?? '');
+    }
+    setActiveSheet('EASY_ADD');
+  };
 
   const handleQuickSubmit = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
@@ -168,27 +180,51 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
       onNotify('Vui lòng nhập số tiền!');
       return;
     }
-    const wsCats = categories.filter(
-      (c) => c.workspace_id === summary.workspaceId && c.kind === manualDir
-    );
-    const chosenCat = wsCats.find((c) => c.slug === manualCatSlug) ?? wsCats[0];
-    const chosenAcc =
-      wsAccounts.find((a) => a.id === manualAccId) ??
-      wsAccounts.find((a) => a.kind === 'CASH') ??
-      wsAccounts[0];
-
-    const phrase = `${manualDir === 'INCOME' ? '+' : ''}${manualNote.trim() || chosenCat?.name || 'Giao dịch'} ${amt}đ ${
-      chosenAcc?.institution_id ?? ''
-    } ${manualDir === 'EXPENSE' && manualReimb ? 'chi hộ' : ''}`.trim();
 
     setSubmitting(true);
     try {
-      await apiFetch('/api/finance/quick-add', {
+      if (manualDir === 'TRANSFER') {
+        if (!manualAccId || !manualToAccId || manualAccId === manualToAccId) {
+          onNotify('Vui lòng chọn 2 ví khác nhau để chuyển tiền.');
+          setSubmitting(false);
+          return;
+        }
+        const res = await apiFetch<{ toAccountName: string }>('/api/finance/transfers', {
+          method: 'POST',
+          body: JSON.stringify({
+            fromAccountId: manualAccId,
+            toAccountId: manualToAccId,
+            amountVnd: amt,
+            note: manualNote.trim() || undefined,
+          }),
+        });
+        setActiveSheet(null);
+        setManualAmount('');
+        setManualNote('');
+        await onRefresh();
+        onNotify(`Đã chuyển ${formatVnd(amt)} sang ${res.toAccountName} (0đ chi tiêu)!`);
+        return;
+      }
+
+      const wsCats = categories.filter(
+        (c) => c.workspace_id === summary.workspaceId && c.kind === manualDir
+      );
+      const chosenCat = wsCats.find((c) => c.id === manualCatId) ?? wsCats[0];
+      const chosenAcc =
+        wsAccounts.find((a) => a.id === manualAccId) ??
+        wsAccounts.find((a) => a.kind === 'CASH') ??
+        wsAccounts[0];
+
+      await apiFetch('/api/finance/transactions', {
         method: 'POST',
         body: JSON.stringify({
-          text: phrase,
           workspaceId: summary.workspaceId,
           accountId: chosenAcc?.id,
+          categoryId: chosenCat?.id ?? null,
+          type: manualDir,
+          amountVnd: amt,
+          note: manualNote.trim() || chosenCat?.name || 'Giao dịch',
+          isReimbursable: manualDir === 'EXPENSE' && manualReimb,
         }),
       });
       setActiveSheet(null);
@@ -196,7 +232,11 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
       setManualNote('');
       setManualReimb(false);
       await onRefresh();
-      onNotify(`Đã lưu ${manualDir === 'EXPENSE' ? '-' : '+'}${formatVnd(amt)}!`);
+      onNotify(
+        manualDir === 'EXPENSE' && manualReimb
+          ? `Đã ghi khoản Chi hộ -${formatVnd(amt)}!`
+          : `Đã lưu ${manualDir === 'EXPENSE' ? '-' : '+'}${formatVnd(amt)}!`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Lỗi lưu giao dịch.');
     } finally {
@@ -293,8 +333,14 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
 
   const topAlert = summary.burnRateAlerts[0];
   const wsCatsForManual = categories.filter(
-    (c) => c.workspace_id === summary.workspaceId && c.kind === manualDir
+    (c) => c.workspace_id === summary.workspaceId && manualDir !== 'TRANSFER' && c.kind === manualDir
   );
+  const candidateRefunds = recentTransactions.filter(
+    (t) => t.type === 'INCOME' && t.net_amount_vnd > 0
+  );
+  const openReimbTotalVnd = recentTransactions
+    .filter((t) => t.type === 'EXPENSE' && t.is_reimbursable === 1)
+    .reduce((acc, t) => acc + t.net_amount_vnd, 0);
 
   return (
     <div>
@@ -404,10 +450,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             id="tile-easy-add"
             type="button"
             className="shortcut-tile"
-            onClick={() => {
-              setManualAccId(cashAccount?.id ?? wsAccounts[0]?.id ?? '');
-              setActiveSheet('EASY_ADD');
-            }}
+            onClick={() => openEasyAddWithMode('EXPENSE')}
           >
             <span className="shortcut-box" style={{ background: '#FFF1EE' }}>
               ➕
@@ -529,7 +572,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
         </div>
       )}
 
-      {/* 5. Clean Shopee Underline Transaction Feed */}
+      {/* 5. Clean Shopee Underline Transaction Feed (Tappable rows + Active Chi hộ & Chuyển ví toolbars!) */}
       <section style={{ background: 'var(--bg-surface)' }}>
         <div className="underline-tabs">
           {(
@@ -552,17 +595,128 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           ))}
         </div>
 
+        {/* Dedicated Action Bar for Chi hộ Tab */}
+        {txFilter === 'REIMB' && (
+          <div
+            style={{
+              margin: '10px 14px 4px',
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: 'var(--brand-teal-soft)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand-teal)' }}>
+                🤝 Đang ứng chi hộ:{' '}
+                <span className="num">{formatVnd(openReimbTotalVnd)}</span>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 1 }}>
+                Chạm vào khoản chi để thu tiền bạn trả hoặc mở{' '}
+                <button
+                  type="button"
+                  onClick={onOpenLedger}
+                  style={{
+                    color: 'var(--brand-teal)',
+                    fontWeight: 700,
+                    textDecoration: 'underline',
+                    padding: 0,
+                  }}
+                >
+                  Sổ chi hộ đầy đủ
+                </button>
+              </div>
+            </div>
+            <button
+              id="home-add-reimb-btn"
+              type="button"
+              className="primary-btn"
+              style={{ height: 32, padding: '0 11px', fontSize: 12, background: 'var(--brand-teal)', flexShrink: 0 }}
+              onClick={() => openEasyAddWithMode('EXPENSE', true)}
+            >
+              + Ghi Chi hộ
+            </button>
+          </div>
+        )}
+
+        {/* Dedicated Action Bar for Chuyển ví Tab */}
+        {txFilter === 'TRANSFER' && (
+          <div
+            style={{
+              margin: '10px 14px 4px',
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: 'var(--bg-subtle)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                ⇄ Chuyển tiền nội bộ giữa các ví
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 1 }}>
+                Tự trừ ví nguồn &amp; cộng ví nhận • Tính 0đ chi tiêu
+              </div>
+            </div>
+            <button
+              id="home-add-transfer-btn"
+              type="button"
+              className="primary-btn"
+              style={{ height: 32, padding: '0 11px', fontSize: 12, flexShrink: 0 }}
+              onClick={() => openEasyAddWithMode('TRANSFER')}
+            >
+              + Chuyển ví
+            </button>
+          </div>
+        )}
+
         <div style={{ padding: '0 14px' }}>
           {filteredTransactions.length === 0 ? (
             <div
               style={{
                 textAlign: 'center',
-                padding: '32px 12px',
+                padding: '28px 12px',
                 color: 'var(--ink-secondary)',
                 fontSize: 13,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 10,
               }}
             >
-              Chưa có giao dịch nào trong mục này.
+              <div>
+                {txFilter === 'REIMB'
+                  ? 'Chưa có khoản Chi hộ nào. Bạn cũng có thể chạm vào bất kỳ khoản chi nào để bật đánh dấu Chi hộ!'
+                  : txFilter === 'TRANSFER'
+                    ? 'Chưa có giao dịch Chuyển ví nội bộ nào.'
+                    : 'Chưa có giao dịch nào trong mục này.'}
+              </div>
+              {txFilter === 'REIMB' && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  style={{ height: 34, fontSize: 12.5 }}
+                  onClick={() => openEasyAddWithMode('EXPENSE', true)}
+                >
+                  + Ghi khoản Chi hộ đầu tiên
+                </button>
+              )}
+              {txFilter === 'TRANSFER' && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  style={{ height: 34, fontSize: 12.5 }}
+                  onClick={() => openEasyAddWithMode('TRANSFER')}
+                >
+                  ⇄ Tạo lệnh Chuyển ví ngay
+                </button>
+              )}
             </div>
           ) : (
             <div className="tx-list">
@@ -570,9 +724,19 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 const emoji =
                   tx.type === 'TRANSFER'
                     ? '⇄'
-                    : CAT_EMOJI[tx.category_slug ?? ''] ?? '🧾';
+                    : resolveCategoryEmoji(tx.category_icon, tx.category_slug);
                 return (
-                  <div key={tx.id} className="tx-item">
+                  <div
+                    key={tx.id}
+                    className="tx-item"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setEditingTx(tx)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') setEditingTx(tx);
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <div className="tx-avatar">{emoji}</div>
                     <div className="tx-main">
                       <div className="tx-title">{tx.note || tx.counterparty || 'Giao dịch'}</div>
@@ -581,11 +745,13 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         <span>•</span>
                         <span>
                           {tx.type === 'TRANSFER'
-                            ? 'Chuyển ví (Không tính chi)'
+                            ? 'Chuyển ví (0đ chi)'
                             : tx.category_name ?? 'Khác'}
                         </span>
                         {tx.is_reimbursable === 1 && (
-                          <span className="tx-badge reimb">Chi hộ</span>
+                          <span className="tx-badge reimb">
+                            {tx.net_amount_vnd > 0 ? '💸 Thu bạn trả' : '✓ Đã thu đủ'}
+                          </span>
                         )}
                       </div>
                       {typeof tx.balance_after_vnd === 'number' && (
@@ -609,7 +775,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
                       ) : (
                         <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
-                          {formatShortDateTime(tx.occurred_at)}
+                          {formatShortDateTime(tx.occurred_at)} · ✎
                         </div>
                       )}
                     </div>
@@ -628,7 +794,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             {activeSheet === 'EASY_ADD' && (
               <div className="form-stack">
                 <div className="section-heading" style={{ marginBottom: 2 }}>
-                  <span>➕ Ghi Thu / Chi nhanh</span>
+                  <span>➕ Ghi Thu / Chi / Chuyển ví</span>
                   <button
                     type="button"
                     onClick={() => setActiveSheet(null)}
@@ -638,13 +804,17 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   </button>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   <button
                     type="button"
                     className={manualDir === 'EXPENSE' ? 'primary-btn' : 'secondary-btn'}
+                    style={{ height: 36, fontSize: 12, padding: '0 6px' }}
                     onClick={() => {
                       setManualDir('EXPENSE');
-                      setManualCatSlug('food');
+                      const firstCat = categories.find(
+                        (c) => c.workspace_id === summary.workspaceId && c.kind === 'EXPENSE'
+                      );
+                      setManualCatId(firstCat?.id ?? '');
                     }}
                   >
                     Khoản Chi (-)
@@ -652,15 +822,43 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   <button
                     type="button"
                     className={manualDir === 'INCOME' ? 'primary-btn' : 'secondary-btn'}
-                    style={
-                      manualDir === 'INCOME' ? { background: 'var(--brand-teal)' } : undefined
-                    }
+                    style={{
+                      height: 36,
+                      fontSize: 12,
+                      padding: '0 6px',
+                      ...(manualDir === 'INCOME' ? { background: 'var(--brand-teal)' } : {}),
+                    }}
                     onClick={() => {
                       setManualDir('INCOME');
-                      setManualCatSlug('salary');
+                      const firstCat = categories.find(
+                        (c) => c.workspace_id === summary.workspaceId && c.kind === 'INCOME'
+                      );
+                      setManualCatId(firstCat?.id ?? '');
                     }}
                   >
                     Khoản Thu (+)
+                  </button>
+                  <button
+                    type="button"
+                    className={manualDir === 'TRANSFER' ? 'primary-btn' : 'secondary-btn'}
+                    style={{
+                      height: 36,
+                      fontSize: 12,
+                      padding: '0 6px',
+                      ...(manualDir === 'TRANSFER' ? { background: '#475569' } : {}),
+                    }}
+                    onClick={() => {
+                      setManualDir('TRANSFER');
+                      if (!manualToAccId || manualToAccId === manualAccId) {
+                        const alt =
+                          wsAccounts.find((a) => a.id !== manualAccId)?.id ??
+                          accounts.find((a) => a.id !== manualAccId)?.id ??
+                          '';
+                        setManualToAccId(alt);
+                      }
+                    }}
+                  >
+                    Chuyển ví (⇄)
                   </button>
                 </div>
 
@@ -684,86 +882,163 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   ))}
                 </div>
 
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(4, 1fr)',
-                    gap: 8,
-                  }}
-                >
-                  {wsCatsForManual.map((c) => {
-                    const picked = c.slug === manualCatSlug;
-                    return (
+                {manualDir === 'TRANSFER' ? (
+                  <div className="form-stack" style={{ gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginBottom: 3 }}>
+                          Từ ví (Nguồn):
+                        </div>
+                        <select
+                          className="select-input"
+                          value={manualAccId}
+                          onChange={(e) => setManualAccId(e.target.value)}
+                        >
+                          {(wsAccounts.length >= 2 ? wsAccounts : accounts).map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginBottom: 3 }}>
+                          Sang ví (Nhận):
+                        </div>
+                        <select
+                          className="select-input"
+                          value={manualToAccId}
+                          onChange={(e) => setManualToAccId(e.target.value)}
+                        >
+                          {(wsAccounts.length >= 2 ? wsAccounts : accounts)
+                            .filter((a) => a.id !== manualAccId)
+                            .map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    </div>
+                    <input
+                      className="text-input"
+                      type="text"
+                      placeholder="Ghi chú chuyển ví (VD: Rút tiền mặt, Nạp MoMo...)"
+                      value={manualNote}
+                      onChange={(e) => setManualNote(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, 1fr)',
+                        gap: 8,
+                        maxHeight: 190,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      {wsCatsForManual.map((c) => {
+                        const picked = c.id === manualCatId || (!manualCatId && c === wsCatsForManual[0]);
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setManualCatId(c.id)}
+                            style={{
+                              padding: '8px 4px',
+                              borderRadius: 10,
+                              border: picked
+                                ? '1.5px solid var(--brand-orange)'
+                                : '1px solid var(--hairline)',
+                              background: picked ? 'var(--brand-orange-soft)' : 'var(--bg-surface)',
+                              textAlign: 'center',
+                            }}
+                          >
+                            <div style={{ fontSize: 18 }}>
+                              {resolveCategoryEmoji(c.icon, c.slug)}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                fontWeight: picked ? 700 : 500,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                marginTop: 2,
+                              }}
+                            >
+                              {c.name}
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                      {/* Inline + Danh mục tile right inside Easy Add! */}
                       <button
-                        key={c.id}
                         type="button"
-                        onClick={() => setManualCatSlug(c.slug)}
+                        onClick={() => setCreatingCatInEasyAdd(true)}
                         style={{
                           padding: '8px 4px',
                           borderRadius: 10,
-                          border: picked
-                            ? '1.5px solid var(--brand-orange)'
-                            : '1px solid var(--hairline)',
-                          background: picked ? 'var(--brand-orange-soft)' : 'var(--bg-surface)',
+                          border: '1px dashed var(--brand-orange)',
+                          background: 'var(--bg-subtle)',
                           textAlign: 'center',
+                          color: 'var(--brand-orange)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
                         }}
                       >
-                        <div style={{ fontSize: 18 }}>{CAT_EMOJI[c.slug] ?? '📌'}</div>
-                        <div
-                          style={{
-                            fontSize: 11,
-                            fontWeight: picked ? 700 : 500,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            marginTop: 2,
-                          }}
-                        >
-                          {c.name}
+                        <Plus size={18} />
+                        <div style={{ fontSize: 11, fontWeight: 700, marginTop: 2 }}>
+                          + Danh mục
                         </div>
                       </button>
-                    );
-                  })}
-                </div>
+                    </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <select
-                    className="select-input"
-                    value={manualAccId}
-                    onChange={(e) => setManualAccId(e.target.value)}
-                  >
-                    {wsAccounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className="text-input"
-                    type="text"
-                    placeholder="Ghi chú (tùy chọn)"
-                    value={manualNote}
-                    onChange={(e) => setManualNote(e.target.value)}
-                  />
-                </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <select
+                        className="select-input"
+                        value={manualAccId}
+                        onChange={(e) => setManualAccId(e.target.value)}
+                      >
+                        {wsAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="text-input"
+                        type="text"
+                        placeholder="Ghi chú (tùy chọn)"
+                        value={manualNote}
+                        onChange={(e) => setManualNote(e.target.value)}
+                      />
+                    </div>
 
-                {manualDir === 'EXPENSE' && (
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 12.5,
-                      color: 'var(--ink-secondary)',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={manualReimb}
-                      onChange={(e) => setManualReimb(e.target.checked)}
-                    />
-                    <span>Đánh dấu Chi hộ (ứng tiền trước cho bạn bè)</span>
-                  </label>
+                    {manualDir === 'EXPENSE' && (
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 12.5,
+                          color: 'var(--ink-secondary)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={manualReimb}
+                          onChange={(e) => setManualReimb(e.target.checked)}
+                        />
+                        <span>🤝 Đánh dấu Chi hộ (ứng tiền trước chờ bạn bè trả)</span>
+                      </label>
+                    )}
+                  </>
                 )}
 
                 <button
@@ -772,7 +1047,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   disabled={submitting}
                   onClick={handleEasyAddSave}
                 >
-                  Lưu vào Sổ Thu Chi
+                  {manualDir === 'TRANSFER' ? 'Xác nhận Chuyển ví' : 'Lưu vào Sổ Thu Chi'}
                 </button>
               </div>
             )}
@@ -1133,7 +1408,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                         <div style={{ fontWeight: 700, fontSize: 13.5 }}>Sổ {w.name}</div>
                         <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                           {w.type === 'PERSONAL'
-                            ? 'Tính tiền được tiêu hằng ngày'
+                            ? 'Sổ chi tiêu cá nhân hằng ngày'
                             : 'Tách riêng — Không lẫn vào chi tiêu cá nhân'}
                         </div>
                       </div>
@@ -1145,6 +1420,36 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Tap-to-Edit Transaction Sheet on Home */}
+      {editingTx && (
+        <TransactionEditSheet
+          transaction={editingTx}
+          accounts={accounts}
+          categories={categories}
+          reimbursementLinks={reimbursementLinks}
+          candidateRefunds={candidateRefunds}
+          onClose={() => setEditingTx(null)}
+          onSaved={onRefresh}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Inline Category Creator from Easy Add */}
+      {creatingCatInEasyAdd && (
+        <CategoryManagerSheet
+          workspaceId={summary.workspaceId}
+          defaultKind={manualDir === 'INCOME' ? 'INCOME' : 'EXPENSE'}
+          onClose={() => setCreatingCatInEasyAdd(false)}
+          onSaved={async (created) => {
+            await onRefresh();
+            if (created) {
+              setManualCatId(created.id);
+            }
+          }}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

@@ -91,6 +91,7 @@ export interface CategoryStatItem {
   categoryId: string;
   slug: string;
   name: string;
+  icon?: string;
   color: string;
   amountVnd: number;
   percent: number;
@@ -188,6 +189,7 @@ export function computeMonthlyStatsAndCalendar(
          a.kind as account_kind,
          c.name as category_name,
          c.slug as category_slug,
+         c.icon as category_icon,
          c.color as category_color
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
@@ -276,6 +278,7 @@ export function computeMonthlyStatsAndCalendar(
         categoryId: catId,
         slug: String(r.category_slug ?? 'side_income'),
         name: String(r.category_name ?? 'Thu nhập khác'),
+        icon: typeof r.category_icon === 'string' ? r.category_icon : undefined,
         color: String(r.category_color ?? '#00A88F'),
         amountVnd: 0,
         percent: 0,
@@ -296,6 +299,7 @@ export function computeMonthlyStatsAndCalendar(
         categoryId: catId,
         slug: String(r.category_slug ?? 'other_expense'),
         name: String(r.category_name ?? 'Chi tiêu khác'),
+        icon: typeof r.category_icon === 'string' ? r.category_icon : undefined,
         color: String(r.category_color ?? '#EE4D2D'),
         amountVnd: 0,
         percent: 0,

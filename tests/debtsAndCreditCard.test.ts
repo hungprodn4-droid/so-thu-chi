@@ -577,4 +577,215 @@ describe('Credit Card Tracking, 0% Installments & Lend/Borrow Debt Ledger', () =
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(delFriend.status).toBe(200);
   });
+
+  it('supports Category CRUD, full Transaction editing, Wallet-to-Wallet Transfers, and 1-tap Chi hộ refund collection', async () => {
+    const { resolveCategoryEmoji } = await import('../src/lib/categoryIcons.ts');
+    expect(resolveCategoryEmoji('🧋', 'custom_cat_1')).toBe('🧋');
+    expect(resolveCategoryEmoji('utensils', 'food')).toBe('🍜');
+
+    const app = createApp();
+    const reg = await request(app).post('/api/auth/register').send({
+      email: 'fullcrud@friends.vn',
+      password: 'password123',
+      displayName: 'Full CRUD Tester',
+      withSampleData: false,
+    });
+    expect(reg.status).toBe(201);
+    const token = reg.body.token as string;
+
+    const init0 = await request(app)
+      .get('/api/finance/init')
+      .set('Authorization', `Bearer ${token}`);
+    expect(init0.status).toBe(200);
+
+    const wsId = init0.body.activeWorkspaceId as string;
+    const wsAccounts = (init0.body.accounts as Array<{ id: string; name: string; kind: string; balance_vnd: number }>).filter(
+      (a) => a.kind !== 'CREDIT_CARD'
+    );
+    expect(wsAccounts.length).toBeGreaterThanOrEqual(2);
+    const walletA = wsAccounts[0];
+    const walletB = wsAccounts[1];
+
+    // Set known balances: walletA = 5,000,000đ, walletB = 1,000,000đ
+    await request(app)
+      .patch(`/api/finance/accounts/${walletA.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ balanceVnd: 5_000_000 });
+    await request(app)
+      .patch(`/api/finance/accounts/${walletB.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ balanceVnd: 1_000_000 });
+
+    // 1. Create custom Category -> Edit name/icon/color/budget -> Create & Delete temporary category
+    const createCatRes = await request(app)
+      .post('/api/finance/categories')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        name: 'Thú cưng',
+        kind: 'EXPENSE',
+        icon: '🐶',
+        color: '#8B5CF6',
+        monthlyBudgetVnd: 1_500_000,
+      });
+    expect(createCatRes.status).toBe(201);
+    const petCatId = createCatRes.body.category.id as string;
+    expect(createCatRes.body.category.icon).toBe('🐶');
+
+    const editCatRes = await request(app)
+      .patch(`/api/finance/categories/${petCatId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Mèo cưng & Thú y',
+        icon: '🐱',
+        color: '#EC4899',
+        monthlyBudgetVnd: 2_000_000,
+      });
+    expect(editCatRes.status).toBe(200);
+    expect(editCatRes.body.category.name).toBe('Mèo cưng & Thú y');
+    expect(editCatRes.body.category.icon).toBe('🐱');
+    expect(editCatRes.body.category.monthly_budget_vnd).toBe(2_000_000);
+
+    const tempCatRes = await request(app)
+      .post('/api/finance/categories')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        name: 'Danh mục tạm',
+        kind: 'EXPENSE',
+        icon: '🧪',
+      });
+    expect(tempCatRes.status).toBe(201);
+    const delCatRes = await request(app)
+      .delete(`/api/finance/categories/${tempCatRes.body.category.id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(delCatRes.status).toBe(200);
+
+    // 2. Direct Transaction Creation using custom category -> Edit amount + move from walletA to walletB
+    const createTxRes = await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: walletA.id,
+        categoryId: petCatId,
+        type: 'EXPENSE',
+        amountVnd: 300_000,
+        note: 'Mua hạt cho mèo',
+      });
+    expect(createTxRes.status).toBe(201);
+    const txId = createTxRes.body.transaction.id as string;
+
+    // walletA should now be 4,700,000
+    let snap = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === walletA.id).balance_vnd).toBe(
+      4_700_000
+    );
+
+    // Edit transaction: change amount to 450,000 AND move wallet from walletA -> walletB AND update note
+    const patchTxRes = await request(app)
+      .patch(`/api/finance/transactions/${txId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        amountVnd: 450_000,
+        accountId: walletB.id,
+        categoryId: petCatId,
+        type: 'EXPENSE',
+        note: 'Mua hạt Royal Canin + cát mèo',
+      });
+    expect(patchTxRes.status).toBe(200);
+    expect(patchTxRes.body.transaction.amount_vnd).toBe(450_000);
+    expect(patchTxRes.body.transaction.note).toBe('Mua hạt Royal Canin + cát mèo');
+
+    // walletA restored back to 5,000,000; walletB reduced from 1,000,000 -> 550,000!
+    snap = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === walletA.id).balance_vnd).toBe(
+      5_000_000
+    );
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === walletB.id).balance_vnd).toBe(
+      550_000
+    );
+    expect(snap.body.summary.spentMonthNetVnd).toBe(450_000);
+
+    // Verify Stats endpoint also exposes category_icon ('🐱') for StatsPage editing
+    const statsRes = await request(app)
+      .get(`/api/finance/stats?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(statsRes.status).toBe(200);
+    const editedInStats = statsRes.body.stats.transactions.find(
+      (t: { id: string }) => t.id === txId
+    );
+    expect(editedInStats.category_icon).toBe('🐱');
+
+    // 3. Manual Wallet-to-Wallet Transfer (Chuyển ví): 1,200,000 from walletA -> walletB (0đ expense!)
+    const transferRes = await request(app)
+      .post('/api/finance/transfers')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        fromAccountId: walletA.id,
+        toAccountId: walletB.id,
+        amountVnd: 1_200_000,
+        note: 'Nạp ví phụ tiêu tuần',
+      });
+    expect(transferRes.status).toBe(201);
+
+    snap = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    // walletA: 5,000,000 - 1,200,000 = 3,800,000; walletB: 550,000 + 1,200,000 = 1,750,000
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === walletA.id).balance_vnd).toBe(
+      3_800_000
+    );
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === walletB.id).balance_vnd).toBe(
+      1_750_000
+    );
+    // Total expense remains strictly 450,000 (0đ inflation from transfer!)
+    expect(snap.body.summary.spentMonthNetVnd).toBe(450_000);
+
+    // 4. Chi hộ + 1-Tap "Thu tiền bạn trả": pay 900,000 group dinner from walletA, collect 600,000 refund into walletA
+    const groupTxRes = await request(app)
+      .post('/api/finance/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        workspaceId: wsId,
+        accountId: walletA.id,
+        categoryId: petCatId,
+        type: 'EXPENSE',
+        amountVnd: 900_000,
+        note: 'Lẩu nhóm 3 người',
+        isReimbursable: true,
+      });
+    expect(groupTxRes.status).toBe(201);
+    const groupTxId = groupTxRes.body.transaction.id as string;
+
+    const refundRes = await request(app)
+      .post('/api/finance/reimbursements/record-refund')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        expenseTxId: groupTxId,
+        accountId: walletA.id,
+        amountVnd: 600_000,
+        friendName: 'Nam & Linh',
+      });
+    expect(refundRes.status).toBe(201);
+    expect(refundRes.body.linkResult.allocatedVnd).toBe(600_000);
+    expect(refundRes.body.linkResult.expenseNetVnd).toBe(300_000);
+
+    snap = await request(app)
+      .get(`/api/finance/init?workspaceId=${wsId}`)
+      .set('Authorization', `Bearer ${token}`);
+    // walletA: 3,800,000 - 900,000 + 600,000 = 3,500,000
+    expect(snap.body.accounts.find((a: { id: string }) => a.id === walletA.id).balance_vnd).toBe(
+      3_500_000
+    );
+    // Net monthly spend = 450,000 (pet) + 300,000 (my share of dinner) = 750,000!
+    expect(snap.body.summary.spentMonthNetVnd).toBe(750_000);
+    // Friend refund does NOT inflate monthly income (net_amount_vnd of refund was allocated to 0)!
+    expect(snap.body.reimbursementLinks.length).toBe(1);
+  });
 });

@@ -97,6 +97,7 @@ export interface TransactionItem {
   category_id: string | null;
   category_name: string | null;
   category_slug: string | null;
+  category_icon?: string | null;
   category_color: string | null;
   suggested_category_name?: string | null;
   type: 'EXPENSE' | 'INCOME' | 'TRANSFER';
@@ -187,6 +188,7 @@ export interface CategoryStatItem {
   categoryId: string;
   slug: string;
   name: string;
+  icon?: string;
   color: string;
   amountVnd: number;
   percent: number;

@@ -25,6 +25,7 @@ import type {
   Category,
   Commitment,
   DebtItem,
+  ReimbursementLinkItem,
   SafeToSpendSummary,
   TransactionItem,
   UserProfile,
@@ -46,6 +47,7 @@ interface InstantSnapshot {
   debts: DebtItem[];
   summary: SafeToSpendSummary | null;
   recentTransactions: TransactionItem[];
+  reimbursementLinks?: ReimbursementLinkItem[];
 }
 
 function readInstantSnapshot(): InstantSnapshot | null {
@@ -96,6 +98,9 @@ export const App: React.FC = () => {
   const [recentTransactions, setRecentTransactions] = useState<TransactionItem[]>(
     initialSnap?.recentTransactions ?? []
   );
+  const [reimbursementLinks, setReimbursementLinks] = useState<ReimbursementLinkItem[]>(
+    initialSnap?.reimbursementLinks ?? []
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const sharedTextParam = (() => {
@@ -129,6 +134,7 @@ export const App: React.FC = () => {
       setDebts(data.debts ?? []);
       setSummary(data.summary);
       setRecentTransactions(data.recentTransactions ?? []);
+      setReimbursementLinks(data.reimbursementLinks ?? []);
       writeInstantSnapshot(data);
     },
     [activeWorkspaceId]
@@ -149,6 +155,7 @@ export const App: React.FC = () => {
         setDebts(data.debts ?? []);
         setSummary(data.summary);
         setRecentTransactions(data.recentTransactions ?? []);
+        setReimbursementLinks(data.reimbursementLinks ?? []);
         writeInstantSnapshot(data);
       })
       .catch((err) => {
@@ -259,6 +266,7 @@ export const App: React.FC = () => {
             accounts={accounts}
             categories={categories}
             recentTransactions={recentTransactions}
+            reimbursementLinks={reimbursementLinks}
             initialSharedText={sharedTextParam}
             onSelectWorkspace={handleWorkspaceSwitch}
             onRefresh={() => loadFinanceData(activeWorkspace?.id)}
@@ -275,6 +283,10 @@ export const App: React.FC = () => {
           <StatsPage
             workspaceId={activeWorkspace.id}
             workspaceName={activeWorkspace.name}
+            accounts={accounts}
+            categories={categories}
+            reimbursementLinks={reimbursementLinks}
+            onRefreshFinance={() => loadFinanceData(activeWorkspace.id)}
             onNotify={notify}
           />
         )}
@@ -303,6 +315,7 @@ export const App: React.FC = () => {
             workspaceId={activeWorkspace.id}
             workspaceName={activeWorkspace.name}
             accounts={accounts}
+            categories={categories}
             onRefresh={() => loadFinanceData(activeWorkspace.id)}
             onNotify={notify}
           />
