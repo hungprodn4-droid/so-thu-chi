@@ -21,7 +21,12 @@ import {
   checkServerBuildAndAutoReload,
   forceRefreshApp,
 } from '../lib/pwaAutoUpdate.ts';
-import type { ThemeMode } from '../lib/theme.ts';
+import {
+  BRAND_COLOR_OPTIONS,
+  type BrandColor,
+  type FontScaleMode,
+  type ThemeMode,
+} from '../lib/theme.ts';
 import type { UserProfile } from '../types.ts';
 
 interface ConnectAndSimulatorPageProps {
@@ -29,7 +34,11 @@ interface ConnectAndSimulatorPageProps {
   activeWorkspaceId?: string;
   activeWorkspaceName?: string;
   theme?: ThemeMode;
+  brandColor?: BrandColor;
+  fontScale?: FontScaleMode;
   onToggleTheme?: () => void;
+  onSelectBrandColor?: (brand: BrandColor) => void;
+  onSelectFontScale?: (scale: FontScaleMode) => void;
   onOpenBudget?: () => void;
   onUserUpdated: (u: UserProfile) => void;
   onRefreshFinance: () => Promise<void>;
@@ -42,7 +51,11 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
   activeWorkspaceId,
   activeWorkspaceName,
   theme = 'light',
+  brandColor = 'gold',
+  fontScale = 'xl',
   onToggleTheme,
+  onSelectBrandColor,
+  onSelectFontScale,
   onOpenBudget,
   onUserUpdated,
   onRefreshFinance,
@@ -311,8 +324,8 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
         </div>
       </div>
 
-      {/* Appearance & Quick Shortcuts Card */}
-      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Appearance, Brand Color & Font Size Card */}
+      <section className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
         <div
           style={{
             display: 'flex',
@@ -322,11 +335,11 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
           }}
         >
           <div>
-            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-              {theme === 'dark' ? '🌙 Chế độ Tối (Obsidian)' : '☀️ Chế độ Sáng (Tối giản)'}
+            <div style={{ fontWeight: 800, fontSize: 15 }}>
+              {theme === 'dark' ? '🌙 Chế độ Tối (Đậm nét)' : '☀️ Chế độ Sáng (Siêu rõ)'}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
-              Bật tắt 1 chạm, tự nhớ cho các lần mở sau
+            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Tương phản cao, tự nhớ cho lần mở sau
             </div>
           </div>
           {onToggleTheme && (
@@ -334,14 +347,82 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
               id="utilities-theme-toggle-btn"
               type="button"
               className="secondary-btn"
-              style={{ height: 34, padding: '0 12px', fontSize: 12.5, flexShrink: 0 }}
+              style={{ height: 38, padding: '0 13px', fontSize: 13.5, flexShrink: 0 }}
               onClick={onToggleTheme}
             >
-              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-              {theme === 'dark' ? 'Chuyển Sáng' : 'Chuyển Tối'}
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+              {theme === 'dark' ? 'Sáng' : 'Tối'}
             </button>
           )}
         </div>
+
+        {/* 5 Signature Brand Color Picker */}
+        {onSelectBrandColor && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ fontWeight: 800, fontSize: 14 }}>
+              🎨 Màu đại diện app:{' '}
+              <span style={{ color: 'var(--brand-nav-active)' }}>
+                {BRAND_COLOR_OPTIONS.find((b) => b.id === brandColor)?.label}
+              </span>
+            </div>
+            <div className="brand-swatch-grid">
+              {BRAND_COLOR_OPTIONS.map((opt) => {
+                const active = opt.id === brandColor;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`brand-swatch-btn ${active ? 'active' : ''}`}
+                    onClick={() => {
+                      onSelectBrandColor(opt.id);
+                      onNotify(`Đã đổi màu đại diện sang ${opt.label}!`);
+                    }}
+                    title={opt.tagline}
+                  >
+                    <span
+                      className="brand-swatch-dot"
+                      style={{ background: opt.swatch, borderColor: opt.swatchBorder }}
+                    />
+                    <span style={{ lineHeight: 1.15, textAlign: 'center' }}>
+                      {opt.label.split(' ').slice(0, 2).join(' ')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Font Scale Switcher (Chữ Siêu To default vs Chữ Rõ) */}
+        {onSelectFontScale && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontWeight: 800, fontSize: 14 }}>🔤 Cỡ chữ toàn app</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                type="button"
+                className={fontScale === 'xl' ? 'primary-btn' : 'secondary-btn'}
+                style={{ height: 40, fontSize: 14 }}
+                onClick={() => {
+                  onSelectFontScale('xl');
+                  onNotify('Đang dùng Chữ Siêu To!');
+                }}
+              >
+                AA Siêu To (Mặc định)
+              </button>
+              <button
+                type="button"
+                className={fontScale === 'std' ? 'primary-btn' : 'secondary-btn'}
+                style={{ height: 40, fontSize: 14 }}
+                onClick={() => {
+                  onSelectFontScale('std');
+                  onNotify('Đã chuyển sang Chữ Rõ tiêu chuẩn!');
+                }}
+              >
+                Aa Chữ Rõ
+              </button>
+            </div>
+          </div>
+        )}
 
         {onOpenBudget && (
           <button
@@ -350,13 +431,13 @@ export const ConnectAndSimulatorPage: React.FC<ConnectAndSimulatorPageProps> = (
             style={{
               width: '100%',
               justifyContent: 'space-between',
-              padding: '0 13px',
-              height: 40,
+              padding: '0 14px',
+              height: 44,
             }}
             onClick={onOpenBudget}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              <PieChart size={16} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <PieChart size={17} />
               <span>Ngân sách, Danh mục &amp; Quỹ định kỳ</span>
             </span>
             <span style={{ color: 'var(--ink-secondary)' }}>Mở ›</span>

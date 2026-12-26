@@ -14,7 +14,17 @@ import {
   flushOfflineQuickQueue,
   setStoredToken,
 } from './lib/api.ts';
-import { applyTheme, getStoredTheme, type ThemeMode } from './lib/theme.ts';
+import {
+  applyBrandColor,
+  applyFontScale,
+  applyTheme,
+  getStoredBrandColor,
+  getStoredFontScale,
+  getStoredTheme,
+  type BrandColor,
+  type FontScaleMode,
+  type ThemeMode,
+} from './lib/theme.ts';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { ConnectAndSimulatorPage } from './pages/ConnectAndSimulatorPage.tsx';
 import { DebtAndCreditPage } from './pages/DebtAndCreditPage.tsx';
@@ -107,6 +117,8 @@ export const App: React.FC = () => {
   );
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
+  const [brandColor, setBrandColor] = useState<BrandColor>(() => getStoredBrandColor());
+  const [fontScale, setFontScale] = useState<FontScaleMode>(() => getStoredFontScale());
   const [quickAddTrigger, setQuickAddTrigger] = useState(0);
 
   const handleToggleTheme = useCallback(() => {
@@ -115,6 +127,16 @@ export const App: React.FC = () => {
       applyTheme(next);
       return next;
     });
+  }, []);
+
+  const handleSelectBrandColor = useCallback((next: BrandColor) => {
+    setBrandColor(next);
+    applyBrandColor(next);
+  }, []);
+
+  const handleSelectFontScale = useCallback((next: FontScaleMode) => {
+    setFontScale(next);
+    applyFontScale(next);
   }, []);
 
   const handleOpenQuickAddFromNav = useCallback(() => {
@@ -372,7 +394,11 @@ export const App: React.FC = () => {
             activeWorkspaceId={activeWorkspace?.id}
             activeWorkspaceName={activeWorkspace?.name}
             theme={theme}
+            brandColor={brandColor}
+            fontScale={fontScale}
             onToggleTheme={handleToggleTheme}
+            onSelectBrandColor={handleSelectBrandColor}
+            onSelectFontScale={handleSelectFontScale}
             onOpenBudget={() => setActiveTab('plan')}
             onUserUpdated={setUser}
             onRefreshFinance={() => loadFinanceData(activeWorkspace?.id)}

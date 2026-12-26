@@ -84,11 +84,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
       <header style={{ textAlign: 'center' }}>
         <div
           style={{
-            width: 58,
-            height: 58,
+            width: 62,
+            height: 62,
             borderRadius: 18,
-            background: 'linear-gradient(135deg, var(--accent) 0%, var(--brand-teal) 100%)',
-            color: '#fff',
+            background: 'var(--brand-fab-bg)',
+            color: 'var(--brand-fab-ink)',
+            border: '2px solid var(--frame-border)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -96,7 +97,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
             boxShadow: 'var(--shadow-hero)',
           }}
         >
-          <BookOpenCheck size={28} />
+          <BookOpenCheck size={30} />
         </div>
         <h1 className="page-h1" style={{ fontSize: 24, fontWeight: 800 }}>
           Sổ Thu Chi

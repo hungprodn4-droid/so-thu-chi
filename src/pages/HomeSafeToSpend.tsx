@@ -491,7 +491,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
       </header>
 
       <div className="home-container">
-        {/* 2. Hero Floating Balance Card */}
+        {/* 2. Style E Crisp Framed Hero Balance Card */}
         <section className="hero-balance-card" aria-label="Tổng số dư ví và thu chi tháng">
           <div className="hero-top-row">
             <span className="hero-caption">Tổng số dư các ví</span>
@@ -502,7 +502,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               onClick={() => setActiveSheet('WALLETS')}
             >
               <span>{wsAccounts.length} ví</span>
-              <ChevronRight size={13} />
+              <ChevronRight size={14} />
             </button>
           </div>
 
@@ -517,23 +517,12 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             >
               {formatVnd(summary.totalAccountBalanceVnd)}
             </div>
-            <div className="hero-sub-note num">
-              <span>Hôm nay chi: {formatVnd(summary.spentTodayVnd)}</span>
-              {isPersonal && summary.totalDebtPayableVnd > 0 && (
-                <>
-                  <span>•</span>
-                  <span style={{ color: 'var(--brand-orange)', fontWeight: 600 }}>
-                    Nợ phải trả: {formatVnd(summary.totalDebtPayableVnd)}
-                  </span>
-                </>
-              )}
-            </div>
           </button>
 
           <div className="hero-metrics-grid">
             <button
               type="button"
-              className="hero-metric-box"
+              className="hero-metric-box income-box"
               onClick={onOpenStats}
             >
               <span className="hero-metric-label">
@@ -547,12 +536,12 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             <button
               id="open-stats-from-card-btn"
               type="button"
-              className="hero-metric-box"
+              className="hero-metric-box expense-box"
               onClick={onOpenStats}
             >
               <span className="hero-metric-label">
                 <span>Chi tháng này</span>
-                <ChevronRight size={13} />
+                <ChevronRight size={14} />
               </span>
               <span className="hero-metric-val expense">
                 -{formatVnd(summary.spentMonthNetVnd)}
@@ -561,13 +550,123 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           </div>
         </section>
 
-        {/* 3. Natural-Language Quick Input Pill */}
+        {/* 3. Bold Highlight Key-Point Strip (Pop urgent stats & quick actions) */}
+        <section className="highlight-strip" aria-label="Điểm nổi bật và thao tác nhanh">
+          <button
+            type="button"
+            className="highlight-pill brand num"
+            onClick={onOpenStats}
+          >
+            <span>🔥 HÔM NAY:</span>
+            <span>-{formatVnd(summary.spentTodayVnd)}</span>
+          </button>
+
+          {isPersonal && (summary.creditCardDebtVnd > 0 || summary.totalDebtPayableVnd > 0) && (
+            <button
+              id="tile-debts"
+              type="button"
+              className="highlight-pill info num"
+              onClick={onOpenDebts}
+            >
+              <span>💳 {summary.creditCardDebtVnd > 0 ? 'THẺ TD:' : 'NỢ TRẢ:'}</span>
+              <span>
+                {formatVnd(
+                  summary.creditCardDebtVnd > 0
+                    ? summary.creditCardDebtVnd
+                    : summary.totalDebtPayableVnd
+                )}
+              </span>
+            </button>
+          )}
+
+          {summary.pendingReviewCount > 0 && (
+            <button
+              id="tile-review"
+              type="button"
+              className="highlight-pill warn"
+              onClick={onOpenSwipeReview}
+            >
+              <span>⚡ DUYỆT NHANH ({summary.pendingReviewCount})</span>
+            </button>
+          )}
+
+          {summary.openReceivableVnd > 0 && (
+            <button
+              id="tile-reimb"
+              type="button"
+              className="highlight-pill teal num"
+              onClick={onOpenLedger}
+            >
+              <span>🤝 CHI HỘ: {formatVnd(summary.openReceivableVnd)}</span>
+            </button>
+          )}
+
+          <button
+            id="tile-budget"
+            type="button"
+            className="highlight-pill"
+            onClick={onOpenBudget}
+          >
+            <span>🎯 Ngân sách</span>
+          </button>
+
+          <button
+            id="tile-transfer"
+            type="button"
+            className="highlight-pill"
+            onClick={() => openEasyAddWithMode('TRANSFER')}
+          >
+            <span>⇄ Chuyển ví</span>
+          </button>
+
+          {summary.pendingReviewCount === 0 && (
+            <button
+              id="tile-review"
+              type="button"
+              className="highlight-pill"
+              onClick={onOpenSwipeReview}
+            >
+              <span>⚡ Duyệt nhanh</span>
+            </button>
+          )}
+
+          {summary.openReceivableVnd === 0 && (
+            <button
+              id="tile-reimb"
+              type="button"
+              className="highlight-pill"
+              onClick={onOpenLedger}
+            >
+              <span>🤝 Chi hộ</span>
+            </button>
+          )}
+
+          <button
+            id="tile-cash"
+            type="button"
+            className="highlight-pill"
+            onClick={() => setActiveSheet('CASH_RECONCILE')}
+          >
+            <span>💵 Khớp tiền mặt</span>
+          </button>
+
+          <button
+            id="tile-csv"
+            type="button"
+            className="highlight-pill"
+            onClick={handleExportCsv}
+          >
+            <span>📥 Xuất Excel</span>
+          </button>
+        </section>
+
+        {/* 4. Natural-Language Quick Input Bar */}
         <form className="quick-input-pill" onSubmit={handleQuickSubmit}>
           <input
             id="quick-add-input"
             className="quick-input-field"
             type="text"
-            placeholder='Gõ nhanh: "phở 45k", "xăng 60k momo"...'
+            placeholder='Gõ nhanh: "phở 55k", "xăng 80k momo"...'
             value={quickText}
             onChange={(e) => setQuickText(e.target.value)}
           />
@@ -578,7 +677,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             onClick={handleVoiceToggle}
             aria-label="Nhập giọng nói"
           >
-            {recording ? <MicOff size={16} /> : <Mic size={16} />}
+            {recording ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
           <button
             id="quick-add-submit-btn"
@@ -590,98 +689,16 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           </button>
         </form>
 
-        {/* 4. Sleek Single-Row Quick Action Pills */}
-        <section className="pill-rail" aria-label="Thao tác nhanh">
-          <button
-            id="tile-budget"
-            type="button"
-            className="action-pill"
-            onClick={onOpenBudget}
-          >
-            <span>🎯</span>
-            <span>Ngân sách</span>
-          </button>
-
-          <button
-            id="tile-review"
-            type="button"
-            className="action-pill"
-            onClick={onOpenSwipeReview}
-          >
-            <span>⚡</span>
-            <span>Duyệt nhanh</span>
-            {summary.pendingReviewCount > 0 && (
-              <span className="action-pill-badge">{summary.pendingReviewCount}</span>
-            )}
-          </button>
-
-          <button
-            id="tile-transfer"
-            type="button"
-            className="action-pill"
-            onClick={() => openEasyAddWithMode('TRANSFER')}
-          >
-            <span>⇄</span>
-            <span>Chuyển ví</span>
-          </button>
-
-          <button
-            id="tile-reimb"
-            type="button"
-            className="action-pill"
-            onClick={onOpenLedger}
-          >
-            <span>🤝</span>
-            <span>Chi hộ</span>
-            {summary.openReceivableVnd > 0 && (
-              <span className="action-pill-badge teal">!</span>
-            )}
-          </button>
-
-          <button
-            id="tile-debts"
-            type="button"
-            className="action-pill"
-            onClick={onOpenDebts}
-          >
-            <span>💳</span>
-            <span>Thẻ &amp; Nợ</span>
-            {summary.creditCardDebtVnd > 0 && (
-              <span className="action-pill-badge">!</span>
-            )}
-          </button>
-
-          <button
-            id="tile-cash"
-            type="button"
-            className="action-pill"
-            onClick={() => setActiveSheet('CASH_RECONCILE')}
-          >
-            <span>💵</span>
-            <span>Khớp tiền mặt</span>
-          </button>
-
-          <button
-            id="tile-csv"
-            type="button"
-            className="action-pill"
-            onClick={handleExportCsv}
-          >
-            <span>📥</span>
-            <span>Xuất Excel</span>
-          </button>
-        </section>
-
-        {/* 5. Compact Minimal Burn Rate Alert */}
+        {/* 5. Compact Burn Rate Alert */}
         {topAlert && (
           <div className="minimal-alert-card">
             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% hạn mức tháng
+              ⚠️ <strong>{topAlert.categoryName}</strong> đã dùng {topAlert.spentPercent}% hạn mức
             </div>
             <button
               type="button"
               onClick={onOpenBudget}
-              style={{ color: 'inherit', fontWeight: 700, fontSize: 12, flexShrink: 0 }}
+              style={{ color: 'inherit', fontWeight: 900, fontSize: 13.5, flexShrink: 0 }}
             >
               Xem ›
             </button>
@@ -689,7 +706,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
         )}
 
         {/* 6. Filter Pills + Date-Grouped Transaction Feed */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="feed-filter-bar">
             {(
               [
@@ -715,9 +732,10 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
           {txFilter === 'REIMB' && (
             <div
               style={{
-                padding: '11px 13px',
+                padding: '12px 14px',
                 borderRadius: 14,
                 background: 'var(--brand-teal-soft)',
+                border: '1.5px solid var(--brand-teal)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -725,18 +743,18 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               }}
             >
               <div>
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand-teal)' }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--brand-teal)' }}>
                   🤝 Đang ứng chi hộ:{' '}
                   <span className="num">{formatVnd(openReimbTotalVnd)}</span>
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
                   Chạm khoản chi để thu tiền hoặc mở{' '}
                   <button
                     type="button"
                     onClick={onOpenLedger}
                     style={{
                       color: 'var(--brand-teal)',
-                      fontWeight: 700,
+                      fontWeight: 800,
                       textDecoration: 'underline',
                       padding: 0,
                     }}
@@ -750,9 +768,9 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 type="button"
                 className="primary-btn"
                 style={{
-                  height: 34,
-                  padding: '0 12px',
-                  fontSize: 12,
+                  height: 38,
+                  padding: '0 13px',
+                  fontSize: 13.5,
                   background: 'var(--brand-teal)',
                   color: '#ffffff',
                   flexShrink: 0,
@@ -769,7 +787,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
             <div
               className="surface-card"
               style={{
-                padding: '11px 13px',
+                padding: '12px 14px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -777,18 +795,18 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
               }}
             >
               <div>
-                <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                <div style={{ fontSize: 14, fontWeight: 800 }}>
                   ⇄ Chuyển tiền nội bộ giữa các ví
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
-                  Tự trừ ví nguồn &amp; cộng ví nhận • Tính 0đ chi tiêu
+                <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                  Tự trừ ví nguồn &amp; cộng ví nhận • 0đ chi tiêu
                 </div>
               </div>
               <button
                 id="home-add-transfer-btn"
                 type="button"
                 className="primary-btn"
-                style={{ height: 34, padding: '0 12px', fontSize: 12, flexShrink: 0 }}
+                style={{ height: 38, padding: '0 13px', fontSize: 13.5, flexShrink: 0 }}
                 onClick={() => openEasyAddWithMode('TRANSFER')}
               >
                 + Chuyển ví
@@ -803,7 +821,8 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 textAlign: 'center',
                 padding: '28px 14px',
                 color: 'var(--ink-secondary)',
-                fontSize: 13,
+                fontSize: 14.5,
+                fontWeight: 600,
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -821,7 +840,6 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 <button
                   type="button"
                   className="secondary-btn"
-                  style={{ height: 34, fontSize: 12.5 }}
                   onClick={() => openEasyAddWithMode('EXPENSE', true)}
                 >
                   + Ghi khoản Chi hộ đầu tiên
@@ -831,7 +849,6 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                 <button
                   type="button"
                   className="secondary-btn"
-                  style={{ height: 34, fontSize: 12.5 }}
                   onClick={() => openEasyAddWithMode('TRANSFER')}
                 >
                   ⇄ Tạo lệnh Chuyển ví ngay
@@ -846,7 +863,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                   <span className="tx-day-total">
                     {group.dayExpenseVnd > 0 && group.dayIncomeVnd > 0 ? (
                       <>
-                        <span style={{ color: 'var(--brand-teal)', marginRight: 6 }}>
+                        <span style={{ color: 'var(--brand-teal)', marginRight: 7 }}>
                           +{formatVnd(group.dayIncomeVnd)}
                         </span>
                         <span style={{ color: 'var(--brand-orange)' }}>
@@ -896,7 +913,7 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                               <span>•</span>
                               <span>
                                 {tx.type === 'TRANSFER'
-                                  ? 'Chuyển ví (0đ chi)'
+                                  ? 'Chuyển ví (0đ)'
                                   : tx.category_name ?? 'Khác'}
                               </span>
                               {tx.is_reimbursable === 1 && (
@@ -907,7 +924,12 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                             </div>
                             {typeof tx.balance_after_vnd === 'number' && (
                               <div
-                                style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}
+                                style={{
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  color: 'var(--ink-tertiary)',
+                                  marginTop: 2,
+                                }}
                                 className="num"
                               >
                                 Dư ví lúc đó: <strong>{formatVnd(tx.balance_after_vnd)}</strong>
@@ -931,7 +953,13 @@ export const HomeSafeToSpend: React.FC<HomeSafeToSpendProps> = ({
                             {tx.type === 'EXPENSE' && tx.net_amount_vnd < tx.amount_vnd ? (
                               <div className="tx-gross-strike">Gốc {formatVnd(tx.amount_vnd)}</div>
                             ) : (
-                              <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                              <div
+                                style={{
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  color: 'var(--ink-tertiary)',
+                                }}
+                              >
                                 {formatTimeHHMM(tx.occurred_at)} · ✎
                               </div>
                             )}
